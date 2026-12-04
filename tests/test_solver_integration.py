@@ -58,6 +58,7 @@ BROKEN_PAGE = """<!doctype html><html><head><title>FuckingFast</title></head><bo
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
     # Werden in main() gesetzt, sobald der Datei-Server seinen Port kennt.
     directs: dict[str, str] = {}
     file_requests: list[tuple[str, str]] = []
