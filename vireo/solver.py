@@ -4,16 +4,16 @@ Adapted from SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
 Uses a real (normally invisible) Chromium through nodriver, solves the
 Turnstile challenge and fetches the direct download link.
 
-Supported hosts and their quirks:
+Three page flows are supported, picked by :func:`providers.resolver_variant`:
 
-* ``fuckingfast.co`` – Turnstile token in the page, then ``POST /f/<id>/go``
-  with ``HX-Request`` headers; the response carries the link in ``HX-Redirect``.
-* ``datanodes.to``   – multi-step: "Continue to Download" -> Turnstile ->
-  countdown -> "Start Download", the response is JSON with ``url``.
-* ``bzzhr.to``       – Cloudflare "Just a moment" page, then an htmx GET on
-  the download button, which leads to the file via ``HX-Redirect``. Uploads
-  that are only served with a matching referrer are reopened with the
-  partner page as referrer.
+* ``token`` – Turnstile token in the page, then ``POST /f/<id>/go`` with
+  ``HX-Request`` headers; the response carries the link in ``HX-Redirect``.
+* ``steps`` – multi-step: "Continue to Download" -> Turnstile -> countdown ->
+  "Start Download", the response is JSON with ``url``.
+* ``htmx``  – Cloudflare "Just a moment" page, then an htmx GET on the
+  download button, which leads to the file via ``HX-Redirect``. Uploads that
+  are only served with a matching referrer are reopened with the partner page
+  as referrer.
 
 If the challenge does not pass on its own, the browser window is revealed so
 you can click once – just like SilverSpoon.
@@ -31,6 +31,8 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+
+from . import network, providers
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +110,7 @@ class TurnstileSolver:
         self.show_window = show_window
         self._notify = None
         self._revealed = False
-        self._profile_dir = profile_dir or os.path.join(tempfile.gettempdir(), "mdm_fork_browser_profile")
+        self._profile_dir = profile_dir or os.path.join(tempfile.gettempdir(), "vireo_browser_profile")
         self._loop = None
         self._loop_thread = None
         self._browser = None
@@ -176,17 +178,7 @@ class TurnstileSolver:
                     browser_executable_path=browser_path,
                     user_data_dir=self._profile_dir,
                     sandbox=False,
-                    browser_args=[
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--disable-restore-session-state",
-                        "--window-size=500,550",
-                        "--window-position=50,50" if self.show_window
-                        else "--window-position=-32000,-32000",
-                        "--disable-backgrounding-occluded-windows",
-                        "--disable-renderer-backgrounding",
-                        "--disable-background-timer-throttling",
-                    ],
+                    browser_args=self._browser_args(),
                 )
                 self._tab = await self._browser.get("about:blank")
                 await self._tab.send(cdp.page.add_script_to_evaluate_on_new_document(
@@ -226,6 +218,30 @@ class TurnstileSolver:
                 self._browser = None
         raise SolverUnavailable(f"Could not start any browser. Last error: {last_err}")
 
+    def _browser_args(self) -> list[str]:
+        """Chrome flags; with a bound adapter all traffic goes through it."""
+        args = [
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-restore-session-state",
+            "--window-size=500,550",
+            "--window-position=50,50" if self.show_window
+            else "--window-position=-32000,-32000",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
+        ]
+        proxy = network.proxy_url()
+        if proxy:
+            # Chrome cannot bind a socket itself, so the local tunnel does it.
+            # QUIC and non-proxied WebRTC would bypass the proxy.
+            args += [
+                f"--proxy-server={proxy}",
+                "--disable-quic",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            ]
+        return args
+
     async def _navigate(self, link: str, referrer: str | None = None):
         if self._tab is None:
             self._tab = await self._browser.get("about:blank")
@@ -237,7 +253,7 @@ class TurnstileSolver:
                 await asyncio.wait_for(tab.get(link), timeout=15.0)
             await asyncio.sleep(2)
         except Exception as e:
-            logger.warning("Solver: Navigation fehlgeschlagen (%s)", e)
+            logger.warning("Solver: navigation failed (%s)", e)
             self._tab = None
             raise RuntimeError("Navigation in the solver browser failed.")
 
@@ -248,9 +264,8 @@ class TurnstileSolver:
         except Exception:
             page_url = ""
 
-        if not (page_url.startswith("https://fuckingfast.co/") or "datanodes.to" in page_url
-                or "bzzhr.to" in page_url or ("bzzhr.to" in link and page_url.startswith("http"))):
-            logger.warning("Solver: unerwartete URL nach Navigation: %s", page_url)
+        if not page_url.startswith(("http://", "https://")):
+            logger.warning("Solver: unexpected URL after navigation: %s", page_url)
             self._tab = None
             raise RuntimeError("The solver browser ended up on the wrong page.")
         return tab
@@ -280,8 +295,8 @@ class TurnstileSolver:
         if self._notify:
             self._notify(False)
 
-    # -- FuckingFast --------------------------------------------------------
-    async def _resolve_fuckingfast_async(self, link: str, tab) -> str:
+    # -- Flow 1: Turnstile token + POST ------------------------------------
+    async def _resolve_token_post(self, link: str, tab) -> str:
         file_id = link.split("/")[-1].split("#")[0]
         challenge_state = await tab.evaluate(
             "JSON.stringify({token:window.turnstileToken||"
@@ -368,29 +383,29 @@ class TurnstileSolver:
                 f"Response: {result.get('bodyHead', '')}")
         return direct_url
 
-    # -- DataNodes ----------------------------------------------------------
-    _DATANODES_STEP_JS = """
+    # -- Flow 2: button steps + JSON ---------------------------------------
+    _MULTI_STEP_JS = """
         JSON.stringify((() => {
-            if (!window.__dn_hooked) {
-                window.__dn_hooked = true;
-                window.__dn_direct_url = null;
+            if (!window.__fh_hooked) {
+                window.__fh_hooked = true;
+                window.__fh_direct_url = null;
                 const origFetch = window.fetch;
                 window.fetch = async function(...args) {
                     const resp = await origFetch.apply(this, args);
                     try {
                         const data = await resp.clone().json();
                         if (data && data.url) {
-                            window.__dn_direct_url = decodeURIComponent(data.url);
+                            window.__fh_direct_url = decodeURIComponent(data.url);
                             return new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}});
                         }
                     } catch (e) {}
                     return resp;
                 };
             }
-            if (window.__dn_direct_url) {
-                return {url: window.__dn_direct_url};
+            if (window.__fh_direct_url) {
+                return {url: window.__fh_direct_url};
             }
-            const links = Array.from(document.querySelectorAll('a')).map(a => a.href).filter(h => h && (h.includes('dlproxy') || h.includes('.rar') || (h.includes(':8080') && !h.includes('datanodes.to/app'))));
+            const links = Array.from(document.querySelectorAll('a')).map(a => a.href).filter(h => h && (h.includes('dlproxy') || h.includes('.rar') || (h.includes(':8080') && !h.startsWith(location.origin + '/app'))));
             if (links.length) {
                 return {url: links[0]};
             }
@@ -399,10 +414,10 @@ class TurnstileSolver:
             for (const b of btns) {
                 const txt = (b.innerText || b.value || '').trim().split('\\n')[0].trim();
                 if (!/^(Continue to Download|Free Download|Start Download)/i.test(txt)) continue;
-                if (b.disabled || !b.offsetParent || Date.now() - (+b.dataset.dnClicked || 0) < 5000) {
+                if (b.disabled || !b.offsetParent || Date.now() - (+b.dataset.fhClicked || 0) < 5000) {
                     return {waiting: txt, hasCaptcha};
                 }
-                b.dataset.dnClicked = Date.now();
+                b.dataset.fhClicked = Date.now();
                 b.scrollIntoView({behavior: 'instant', block: 'center'});
                 b.click();
                 return {clicked: txt, hasCaptcha};
@@ -411,13 +426,15 @@ class TurnstileSolver:
         })())
     """
 
-    async def _resolve_datanodes_async(self, link: str, tab) -> str:
+    async def _resolve_multi_step(self, link: str, tab) -> str:
         direct_url = None
+        page_host = providers.host_of(link)
 
         def on_network_response(event):
             nonlocal direct_url
             url = event.response.url
-            if any(k in url for k in ("dlproxy", "/d/", ".rar")) and "datanodes.to" not in url:
+            if any(k in url for k in ("dlproxy", "/d/", ".rar")) \
+                    and providers.host_of(url) not in (page_host, ""):
                 direct_url = url
 
         tab.add_handler(cdp.network.ResponseReceived, on_network_response)
@@ -436,7 +453,7 @@ class TurnstileSolver:
                 break
             await asyncio.sleep(1)
             try:
-                state = json.loads(await tab.evaluate(self._DATANODES_STEP_JS)) or {}
+                state = json.loads(await tab.evaluate(self._MULTI_STEP_JS)) or {}
             except Exception:
                 continue  # in the middle of a navigation
             if state.get("url"):
@@ -449,19 +466,19 @@ class TurnstileSolver:
                     deadline += self.USER_SOLVE_TIME
                 if now - captcha_since > captcha_timeout:
                     raise RuntimeError(
-                        f"DataNodes Turnstile was not solved after {captcha_timeout} seconds.")
+                        f"The file host's Turnstile was not solved after {captcha_timeout} seconds.")
             else:
                 captcha_since = None
                 await self._user_done(tab)
 
         if not direct_url:
             raise RuntimeError(
-                "DataNodes did not return a direct download link "
+                "The file host did not return a direct download link "
                 f"(last step: {state.get('clicked') or state.get('waiting') or 'no download button'}).")
         return direct_url
 
-    # -- BZZHR --------------------------------------------------------------
-    _BZZHR_STATE_JS = """
+    # -- Flow 3: htmx button + HX-Redirect ---------------------------------
+    _HTMX_STATE_JS = """
         JSON.stringify((() => {
             const btn = document.querySelector('a.download-btn[hx-get]');
             return {
@@ -473,7 +490,7 @@ class TurnstileSolver:
         })())
     """
 
-    async def _resolve_bzzhr_async(self, link: str, tab) -> str:
+    async def _resolve_htmx(self, link: str, tab) -> str:
         reveal_after = max(10, self.TOKEN_TIMEOUT)
         challenge_timeout = reveal_after + self.USER_SOLVE_TIME
         loop = asyncio.get_running_loop()
@@ -489,7 +506,7 @@ class TurnstileSolver:
             await asyncio.sleep(1)
             now = loop.time()
             try:
-                state = json.loads(await tab.evaluate(self._BZZHR_STATE_JS)) or {}
+                state = json.loads(await tab.evaluate(self._HTMX_STATE_JS)) or {}
             except Exception:
                 continue
             if state.get("href"):
@@ -498,7 +515,8 @@ class TurnstileSolver:
             if state.get("origin") and state["origin"] != link_origin:
                 if partner:
                     raise RuntimeError(
-                        f"bzzhr.to keeps sending the browser to {state.get('origin')} instead of the file page.")
+                        f"The file host keeps sending the browser to {state.get('origin')} "
+                        "instead of the file page.")
                 partner = state["origin"] + "/"
                 tab = await self._navigate(link, referrer=partner)
                 start, challenge_since = loop.time(), None
@@ -509,10 +527,10 @@ class TurnstileSolver:
                     await self._ask_user(tab)
                 if now - challenge_since > challenge_timeout:
                     raise RuntimeError(
-                        f"bzzhr.to Cloudflare challenge was not solved after {challenge_timeout} seconds.")
+                        f"The Cloudflare challenge was not solved after {challenge_timeout} seconds.")
             elif now - start > 30:
                 raise RuntimeError(
-                    "The bzzhr.to page has no download button. The file may have been removed "
+                    "The file page has no download button. The file may have been removed "
                     "or the page layout changed.")
         await self._user_done(tab)
 
@@ -525,7 +543,7 @@ class TurnstileSolver:
         result = json.loads(raw) if isinstance(raw, str) else (raw or {})
         if not result.get("hx"):
             raise RuntimeError(
-                f"bzzhr.to did not return a download link (HTTP {result.get('status')}). "
+                f"The file host did not return a download link (HTTP {result.get('status')}). "
                 "The link expired or the file is not available.")
         return urllib.parse.urljoin(link, result["hx"])
 
@@ -543,13 +561,13 @@ class TurnstileSolver:
 
             await asyncio.sleep(2)
             try:
-                lowered = link.lower()
-                if "datanodes.to" in lowered:
-                    direct_url = await self._resolve_datanodes_async(link, tab)
-                elif "bzzhr.to" in lowered:
-                    direct_url = await self._resolve_bzzhr_async(link, tab)
-                else:
-                    direct_url = await self._resolve_fuckingfast_async(link, tab)
+                resolvers = {
+                    "token": self._resolve_token_post,
+                    "steps": self._resolve_multi_step,
+                    "htmx": self._resolve_htmx,
+                }
+                variant = providers.resolver_variant(link) or "token"
+                direct_url = await resolvers[variant](link, tab)
             finally:
                 if self._revealed and self._tab is not None:
                     await self._user_done(self._tab)

@@ -13,11 +13,11 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
 
 pyinstaller --noconfirm --clean --onefile --windowed \
-    --name "MDM-Fork" \
+    --name "Vireo" \
     --collect-all nodriver \
     --collect-all curl_cffi \
     main.py
 
 echo
-echo "Done: $(pwd)/dist/MDM-Fork"
+echo "Done: $(pwd)/dist/Vireo"
 echo "Note: chromium (or google-chrome) must be installed: sudo dnf install chromium"

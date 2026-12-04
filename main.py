@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Entry point of MDM Fork (batch downloader with a captcha solver)."""
+"""Entry point of Vireo (batch downloader with a captcha solver)."""
 
 from __future__ import annotations
 
@@ -8,17 +8,17 @@ import sys
 
 from PyQt6.QtWidgets import QApplication
 
-from mdmfork import APP_NAME, VERSION
-from mdmfork.store import Settings
-from mdmfork.ui.mainwindow import MainWindow
-from mdmfork.ui.theme import STYLESHEET
+from vireo import APP_NAME, VERSION
+from vireo.store import Settings
+from vireo.ui.mainwindow import MainWindow
+from vireo.ui.theme import STYLESHEET
 
 
 def _report_startup_error(error: BaseException) -> None:
     """Make startup errors visible – the EXE runs without a console."""
     import traceback
 
-    from mdmfork.store import config_dir
+    from vireo.store import config_dir
 
     details = "".join(traceback.format_exception(error))
     log_path = None

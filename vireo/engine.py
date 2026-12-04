@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
-from . import providers
+from . import network, providers
+from . import integrity
+from .batch import plural_links
 from .segmented import SegmentedDownload, probe
 from .single import download_single
 from .solver import TurnstileSolver
@@ -26,6 +28,17 @@ def _unique_name(name: str, used: set[str]) -> str:
     while f"{stem} ({n}){ext}".lower() in used:
         n += 1
     return f"{stem} ({n}){ext}"
+
+
+def _expected_from(value) -> tuple[str, str] | None:
+    """Expected checksum from a queue entry (``["sha256", "abc..."]``)."""
+    try:
+        algo, digest = value
+    except (TypeError, ValueError):
+        return None
+    if not algo or not digest:
+        return None
+    return str(algo), str(digest)
 
 
 @dataclass
@@ -44,6 +57,9 @@ class Job:
     error: str = ""
     detail: str = ""
     resolved_url: str = ""
+    expected: tuple[str, str] | None = None
+    hash_algo: str = ""
+    hash: str = ""
     skip_existing: bool = False
     stop: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
@@ -66,6 +82,8 @@ class Job:
             "group": self.group, "folder": self.folder, "host": self.host,
             "kind": self.kind, "size": self.size, "downloaded": self.downloaded,
             "status": self.status,
+            "expected": list(self.expected) if self.expected else [],
+            "hash_algo": self.hash_algo, "hash": self.hash,
         }
 
 
@@ -89,14 +107,17 @@ class DownloadManager(QObject):
 
     # -- Adding -------------------------------------------------------------
     def add_batch(self, urls: list[str], base_dir: str, folder_name: str,
-                  skip_existing: bool = False) -> list[str]:
+                  skip_existing: bool = False,
+                  hashes: dict[str, tuple[str, str]] | None = None) -> list[str]:
         path = os.path.join(base_dir, folder_name) if folder_name else base_dir
         os.makedirs(path, exist_ok=True)
         group = folder_name or os.path.basename(os.path.normpath(base_dir)) or "Downloads"
         used: set[str] = set()
         ids: list[str] = []
+        hashes = hashes or {}
         for url in urls:
-            name = _unique_name(providers.filename_from_link(url), used)
+            original = providers.filename_from_link(url)
+            name = _unique_name(original, used)
             used.add(name.lower())
             job = Job(
                 id=uuid.uuid4().hex[:12],
@@ -107,13 +128,14 @@ class DownloadManager(QObject):
                 host=providers.host_of(url),
                 kind=providers.classify(url),
                 skip_existing=skip_existing,
+                expected=hashes.get(original.lower()),
             )
             with self._lock:
                 self.jobs[job.id] = job
                 self.order.append(job.id)
             ids.append(job.id)
             self.job_added.emit(job.id)
-        self.log.emit(f"{len(ids)} link(s) → {path}")
+        self.log.emit(f"{plural_links(len(ids))} → {path}")
         self._wake.emit()
         return ids
 
@@ -131,6 +153,9 @@ class DownloadManager(QObject):
                     size=int(entry.get("size") or 0),
                     downloaded=int(entry.get("downloaded") or 0),
                     status=entry.get("status") or "paused",
+                    expected=_expected_from(entry.get("expected")),
+                    hash_algo=entry.get("hash_algo") or "",
+                    hash=entry.get("hash") or "",
                 )
             except (KeyError, TypeError, ValueError):
                 continue
@@ -171,13 +196,18 @@ class DownloadManager(QObject):
     # -- Download -----------------------------------------------------------
     def _run(self, job: Job) -> None:
         try:
+            # Fail closed: without the selected adapter nothing is sent at all.
+            try:
+                network.configure(self.settings.adapter)
+            except network.AdapterError as e:
+                self._fail(job, str(e))
+                return
             os.makedirs(job.folder, exist_ok=True)
             partial = os.path.exists(job.dest + ".segments.json")
             if (job.skip_existing and os.path.exists(job.dest)
                     and os.path.getsize(job.dest) > 0 and not partial):
-                job.status = "skipped"
-                job.detail = "File already exists"
-                return
+                if self._skip(job):
+                    return
             url, headers = self._resolve(job)
             job.resolved_url = url
             with self._lock:
@@ -217,9 +247,12 @@ class DownloadManager(QObject):
                 )
 
             if ok:
-                job.status = "done"
-                job.downloaded = job.size or (os.path.getsize(job.dest) if os.path.exists(job.dest) else 0)
-                self.log.emit(f"Done: {job.filename}")
+                self._verify(job)
+                if job.status != "error":
+                    job.status = "done"
+                    job.downloaded = job.size or (os.path.getsize(job.dest) if os.path.exists(job.dest) else 0)
+                    note = " – checksum ok" if job.hash and job.expected else ""
+                    self.log.emit(f"Done: {job.filename}{note}")
             else:
                 job.status = "paused"
         except Exception as e:
@@ -235,6 +268,102 @@ class DownloadManager(QObject):
             job._samples = []
             self.job_updated.emit(job.id)
             self._wake.emit()
+
+    def _skip(self, job: Job) -> bool:
+        """Check a file that is already there before it is skipped.
+
+        The file has to pass the same check as a fresh download – the size the
+        host reports and the pasted checksum. Returns ``True`` when the job is
+        finished, ``False`` when the file is broken and has to be fetched again.
+        """
+        self._detail(job, "Checking existing file...")
+        if not job.expected:
+            self._set_size(job, self._remote_size(job))
+        ok, algo, value, problem = integrity.check(
+            job.dest, expected_size=job.size, expected=job.expected,
+            should_stop=job.stop.is_set,
+        )
+        if not value and problem == "check cancelled":
+            job.status = "paused"
+            return True
+        job.hash_algo = algo
+        job.hash = value
+        job.downloaded = os.path.getsize(job.dest)
+        if not ok:
+            self._discard(job, problem)
+            return False
+        job.status = "skipped"
+        if job.expected:
+            job.detail = f"Already there – {integrity.label(algo)} verified"
+        elif job.size:
+            job.detail = "Already there – size ok"
+        else:
+            job.detail = "Already there – nothing to compare"
+        self.log.emit(f"Skipped: {job.filename} ({job.detail})")
+        return True
+
+    def _discard(self, job: Job, problem: str) -> None:
+        """Drop an existing file that failed the check so it downloads clean.
+
+        A file that is only short is kept – the download continues at its end
+        instead of starting over."""
+        short = job.size and os.path.getsize(job.dest) < job.size
+        if short:
+            self.log.emit(f"{job.filename}: existing file is incomplete "
+                          f"({problem}) – continuing from there")
+            return
+        try:
+            os.remove(job.dest)
+        except OSError:
+            pass
+        self.log.emit(f"{job.filename}: existing file failed the check "
+                      f"({problem}) – downloading again")
+
+    def _remote_size(self, job: Job) -> int:
+        """Size the host reports, so an existing file has something to match."""
+        try:
+            url, headers = self._resolve(job)
+            total, _ranges = probe(url, headers or None)
+        except Exception as e:
+            self.log.emit(f"{job.filename}: could not check the size ({e})")
+            return 0
+        return total
+
+    def _verify(self, job: Job) -> None:
+        """Check size and checksum of the finished file.
+
+        Catches truncated batches and corrupt transfers: a wrong size or a
+        checksum that does not match the pasted one turns into an error."""
+        if not os.path.exists(job.dest):
+            return
+        actual = os.path.getsize(job.dest)
+        job.downloaded = actual
+        if job.size and actual != job.size:
+            self._fail(job, f"Incomplete: {actual} of {job.size} bytes")
+            return
+        if not actual:
+            return
+        self._detail(job, "Checking checksum...")
+        ok, algo, value, problem = integrity.check(
+            job.dest, expected_size=job.size, expected=job.expected,
+            should_stop=job.stop.is_set,
+        )
+        if not value and problem == "check cancelled":
+            job.status = "paused"
+            return
+        job.hash_algo = algo
+        job.hash = value
+        if ok:
+            name = integrity.label(algo)
+            job.detail = f"{name} verified" if job.expected else f"{name}: {value}"
+            return
+        self._fail(job, problem)
+
+    def _fail(self, job: Job, message: str) -> None:
+        job.status = "error"
+        job.error = message
+        job.detail = message
+        self.log.emit(f"Error on {job.filename}: {message}")
 
     def _resolve(self, job: Job) -> tuple[str, dict]:
         if job.kind == "resolver":
@@ -385,3 +514,4 @@ class DownloadManager(QObject):
             except Exception:
                 pass
             self._solver = None
+        network.shutdown()

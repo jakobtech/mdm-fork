@@ -1,12 +1,59 @@
-# MDM Fork – batch downloader with a built-in captcha solver
+<p align="center">
+  <img src="docs/banner.svg" alt="Vireo – batch downloader with a built-in captcha solver" width="100%">
+</p>
 
-Paste many links at once and MDM Fork downloads all of them into one subfolder it creates automatically.
-Links from `fuckingfast.co`, `datanodes.to` and `bzzhr.to` go through the built-in Cloudflare Turnstile
-solver, which runs in a real Chrome; `filekeeper.net` works without a browser.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-2f6fed?style=flat-square&logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-2f6fed?style=flat-square" alt="Windows and Linux">
+  <img src="https://img.shields.io/badge/Solver-Cloudflare%20Turnstile-2f6fed?style=flat-square" alt="Cloudflare Turnstile">
+  <img src="https://img.shields.io/badge/Adapter-lock-2f6fed?style=flat-square" alt="Network adapter lock">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-2f6fed?style=flat-square" alt="GPL-3.0">
+</p>
 
-| Downloads | Add links |
-|---|---|
-| ![Main window](docs/screenshot-main.webp) | ![Add links](docs/screenshot-add.webp) |
+<p align="center">
+  <b>Paste a pile of links, get one tidy folder.</b><br>
+  Vireo downloads a whole batch at once and sorts it into a subfolder it creates from the file names.<br>
+  Links behind a Cloudflare challenge are cleared in a real Chrome, and everything can be pinned<br>
+  to one network adapter so a dropped VPN can never fall back to your normal connection.
+</p>
+
+## Features
+
+- **One link or a hundred** – paste a single link or a whole list, one per line; the folder name is derived from the file names.
+- **Captcha solved for you** – Turnstile is cleared in a hidden Chrome; the window only shows up if a click is needed.
+- **Segmented and fast** – up to 16 connections per file, several downloads in parallel.
+- **In control** – pause, resume and remove work for a selection or for everything, with live progress, speed and host.
+- **Verified** – every finished file is checked for the right size and gets a SHA-256. Paste the checksums from the release page and a mismatch is reported as an error (with **Copy SHA-256** in the context menu). Files that are already in the folder are checked the same way and only skipped when they pass.
+- **Adapter lock** – pick a network adapter in the settings and every connection is bound to it. If that adapter disappears, all transfers stop with an error instead of using the default route – no IP leak.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot-main.png" alt="Main window with a running batch" width="880">
+  <br>
+  <sub><b>Main window</b> – downloads, groups and folders, with progress, speed, status and host.</sub>
+</p>
+
+| Add links | Settings |
+|:--:|:--:|
+| <img src="docs/screenshot-add.png" alt="Add links dialog" width="420"> | <img src="docs/screenshot-settings.png" alt="Settings dialog" width="330"> |
+| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, parallel downloads, captcha timeout and the network adapter.</sub> |
+
+## Adapter lock
+
+Open **Settings → Network adapter** and pick the adapter that should carry the traffic –
+your VPN interface, for example. The list shows every interface found on the machine; you can
+also type a local IP address. From then on:
+
+- HTTP downloads, size probes and the page resolver bind their sockets to the adapter's address.
+- The solver's Chrome cannot bind a socket itself, so it is pointed at a small local tunnel that
+  binds every connection for it (QUIC and non-proxied WebRTC are switched off as well).
+- If the adapter is gone – VPN dropped, cable pulled – the bind fails and every job stops with
+  *“Network adapter … is not available … nothing is sent to avoid an IP leak.”*
+  Nothing falls back to the default route.
+- The status bar shows which adapter is in use, in green while it is up and in red when it vanished.
+
+Leave the adapter on **Default route (unbound)** to use whatever Windows or Linux routes normally.
 
 ## Quick start
 
@@ -29,39 +76,46 @@ pip install -r requirements.txt
 python main.py
 ```
 
-**Single executable**
+**No Python at hand?** Open the **Actions** tab, pick the latest successful run and download the
+`Vireo-Windows` or `Vireo-Linux` artifact – nothing to install.
 
-- Windows: `build_windows.bat` → `dist\MDM-Fork.exe`
-- Fedora: `chmod +x build_fedora.sh && ./build_fedora.sh` → `dist/MDM-Fork`
-- Both are built by GitHub Actions on every push and uploaded as artifacts.
+**Build it yourself**
 
-No Python at hand? Open the **Actions** tab, pick the latest run and download the
-`MDM-Fork.exe` (Windows) or `MDM-Fork` (Linux) artifact – nothing to install.
+- Windows: `build_windows.bat` → `dist\Vireo.exe`
+- Fedora: `chmod +x build_fedora.sh && ./build_fedora.sh` → `dist/Vireo`
+- Both are built by GitHub Actions on every push.
 
 ## How to use
 
-1. **Add links** – paste one link per line; the folder name is suggested from the file names.
+1. Click **Add links** and paste your links – a single one, or as many as you like, one per line.
+   The folder name is suggested from the file names. If the release page lists checksums,
+   paste those lines into the same box (`sha256:…` or `sha256sum` output) – each file is
+   compared against them once it is downloaded.
 2. Pick the target folder and confirm.
-3. **Start** – pause, resume and remove work on the selection or on everything.
+3. Hit **Start**. Downloads land in `<target folder>/<folder name>`.
 
 ## Tests
 
 ```bash
 python selftest.py                       # environment check
 python tests/test_core.py                # folder names, hosts, download core
-python tests/test_engine.py              # queue, groups, resume
+python tests/test_engine.py              # queue, groups, resume, adapter lock
+python tests/test_integrity.py           # checksum parsing and verification
+python tests/test_network.py             # adapter binding, solver tunnel, fail-closed
 python tests/test_app_flow.py            # dialog → download → filters → persistence
 python tests/test_solver_integration.py  # real Chrome against a local fake hoster
 ```
 
-## Requirements and limits
+## Good to know
 
-- Chrome or Chromium is needed for the captcha solver; without it normal downloads still work.
-- No torrent support and no automatic extraction.
-- Settings: `%APPDATA%\MDM-Fork` on Windows, `~/.config/mdm-fork` on Linux.
+- Chrome or Chromium is needed for the captcha solver; without it plain downloads still work.
+- No torrent support, no automatic extraction.
+- Settings live in `%APPDATA%\Vireo` (Windows) and `~/.config/vireo` (Linux).
+- A wrong size or a wrong checksum makes the download fail instead of appearing as done – resume it to download the rest.
+- A file that is already in the folder is checked by size and checksum before it is skipped; if the check fails, it is downloaded again.
 - Only download content you have the rights to.
 
-## Credits and license
+## Credits
 
-- UI inspired by Mister Download Manager; solver, host detection and segmented downloader ported from SilverSpoon.
-- GPL-3.0-or-later – see [LICENSE](LICENSE).
+Solver, host detection and segmented downloader are adapted from SilverSpoon (GPL-3.0).
+Licensed under **GPL-3.0-or-later** – see [LICENSE](LICENSE).

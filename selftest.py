@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for MDM Fork.
+"""Self-test for Vireo.
 
 One run checks dependencies, folder names, host detection, the download core
 (local test server), the browser found for the captcha solver and whether the
@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-os.environ.setdefault("MDM_FORK_HOME", tempfile.mkdtemp(prefix="mdm-fork-selftest-"))
+os.environ.setdefault("VIREO_HOME", tempfile.mkdtemp(prefix="vireo-selftest-"))
 if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -57,12 +57,12 @@ def check_deps():
 
 
 def check_naming():
-    from mdmfork import batch
+    from vireo import batch
 
     urls = [
-        "https://fuckingfast.co/a#MyGame.part01.rar",
-        "https://fuckingfast.co/b#MyGame.part02.rar",
-        "https://fuckingfast.co/c#MyGame.part03.rar",
+        "https://files.test/a#MyGame.part01.rar",
+        "https://files.test/b#MyGame.part02.rar",
+        "https://files.test/c#MyGame.part03.rar",
     ]
     assert batch.group_name_for(urls) == "MyGame", batch.group_name_for(urls)
     assert batch.parse_links("x.test/a\nx.test/a") == ["https://x.test/a"]
@@ -70,14 +70,30 @@ def check_naming():
 
 
 def check_hosts():
-    from mdmfork import providers
+    from vireo import providers
 
-    assert providers.classify("https://fuckingfast.co/a#x.rar") == "resolver"
-    assert providers.classify("https://datanodes.to/x") == "resolver"
-    assert providers.classify("https://bzzhr.to/x") == "resolver"
-    assert providers.classify("https://filekeeper.net/x") == "form"
+    for host in providers.RESOLVER_HOSTS:
+        assert providers.classify(f"https://{host}/a#x.rar") == "resolver", host
+        assert providers.resolver_variant(f"https://{host}/a#x.rar") in ("token", "steps", "htmx"), host
+    for host in providers.FORM_HOSTS:
+        assert providers.classify(f"https://{host}/x") == "form", host
     assert providers.classify("https://example.com/x.zip") == "direct"
-    return "fuckingfast/datanodes/bzzhr → solver, filekeeper → form"
+    return f"{len(providers.RESOLVER_HOSTS)} solver hosts, {len(providers.FORM_HOSTS)} form host"
+
+
+def check_adapter():
+    from vireo import network
+
+    assert network.resolve("") == ""
+    assert network.resolve("127.0.0.1") == "127.0.0.1"
+    try:
+        network.resolve("vireo-no-such-adapter-42")
+    except network.AdapterError:
+        pass
+    else:
+        raise AssertionError("a missing adapter must be refused")
+    found = network.adapters()
+    return f"{len(found)} adapters found, missing ones are refused"
 
 
 PAYLOAD = os.urandom(2 * 1024 * 1024)
@@ -109,7 +125,7 @@ class _RangeHandler(BaseHTTPRequestHandler):
 
 
 def check_download():
-    from mdmfork.segmented import SegmentedDownload, probe
+    from vireo.segmented import SegmentedDownload, probe
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -128,7 +144,7 @@ def check_download():
 
 
 def check_browser():
-    from mdmfork.solver import find_browsers
+    from vireo.solver import find_browsers
 
     browsers = find_browsers()
     if not browsers:
@@ -141,9 +157,9 @@ def check_browser():
 def check_gui():
     from PyQt6.QtWidgets import QApplication
 
-    from mdmfork.store import Settings
-    from mdmfork.ui.mainwindow import MainWindow
-    from mdmfork.ui.theme import STYLESHEET
+    from vireo.store import Settings
+    from vireo.ui.mainwindow import MainWindow
+    from vireo.ui.theme import STYLESHEET
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyleSheet(STYLESHEET)
@@ -152,7 +168,7 @@ def check_gui():
     window.show()
     app.processEvents()
 
-    target = tempfile.mkdtemp(prefix="mdm-fork-selftest-dl-")
+    target = tempfile.mkdtemp(prefix="vireo-selftest-dl-")
     window.engine.add_batch(
         ["https://example.com/demo#Demo.part01.rar"], target, "Demo", False)
     app.processEvents()
@@ -167,11 +183,12 @@ def check_gui():
 
 
 def main() -> int:
-    print("MDM Fork – self-test\n")
+    print("Vireo – self-test\n")
     check("Python version", check_python)
     check("Dependencies", check_deps)
     check("Batch folder name", check_naming)
     check("Host detection", check_hosts)
+    check("Adapter lock", check_adapter)
     check("Download core", check_download)
     check("Browser for the captcha solver", check_browser, warn_only=True)
     check("User interface", check_gui)

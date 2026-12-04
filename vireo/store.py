@@ -10,14 +10,14 @@ from pathlib import Path
 
 
 def config_dir() -> Path:
-    override = os.environ.get("MDM_FORK_HOME")
+    override = os.environ.get("VIREO_HOME")
     if override:
         base = Path(override)
     elif sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
-        base = (Path(appdata) if appdata else Path.home() / "AppData" / "Roaming") / "MDM-Fork"
+        base = (Path(appdata) if appdata else Path.home() / "AppData" / "Roaming") / "Vireo"
     else:
-        base = Path.home() / ".config" / "mdm-fork"
+        base = Path.home() / ".config" / "vireo"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -35,6 +35,7 @@ class Settings:
     solver_timeout: int = 15
     show_solver_window: bool = False
     skip_existing: bool = False
+    adapter: str = ""
 
     @classmethod
     def load(cls) -> "Settings":

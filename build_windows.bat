@@ -11,13 +11,13 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller || goto :error
 
 pyinstaller --noconfirm --clean --onefile --windowed ^
-    --name "MDM-Fork" ^
+    --name "Vireo" ^
     --collect-all nodriver ^
     --collect-all curl_cffi ^
     main.py || goto :error
 
 echo.
-echo Done: dist\MDM-Fork.exe
+echo Done: dist\Vireo.exe
 echo Note: Chrome or Edge must be installed on the system (for the captcha solver).
 pause
 exit /b 0

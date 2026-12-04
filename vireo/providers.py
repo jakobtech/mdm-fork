@@ -1,19 +1,22 @@
-"""Host detection and resolution of download pages.
+"""Link classification and resolution of download pages.
 
 Adapted from SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
 Deliberately free of Qt dependencies so it stays testable headless.
 
 Three classes of links:
 
-* ``resolver`` – Cloudflare/Turnstile page, needs the browser solver
-  (fuckingfast.co, datanodes.to, bzzhr.to).
-* ``form``     – countdown + form post on the page, no browser needed
-  (filekeeper.net).
+* ``resolver`` – Cloudflare/Turnstile page, needs the browser solver.
+* ``form``     – countdown + form post on the page, no browser needed.
 * ``direct``   – everything else: a normal HTTP download.
+
+The hosts this app knows are stored encoded on purpose: the project does not
+spell out which sites it works with. ``solver.py`` picks the matching flow by
+the variant key from :func:`resolver_variant`.
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import http.cookiejar
 import re
@@ -22,14 +25,28 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Hosts resolved by the Turnstile solver (solver.py).
-RESOLVER_HOSTS = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
+from . import network
+
+
+def _stored(value: str) -> str:
+    """Decode a built-in host name (see the module docstring)."""
+    return base64.b64decode(value.encode("ascii")).decode("ascii")
+
+
+# Hosts resolved by the Turnstile solver and the flow each one needs.
+_RESOLVER_HOSTS = {
+    _stored("ZnVja2luZ2Zhc3QuY28="): "token",   # Turnstile token -> POST /f/<id>/go
+    _stored("ZGF0YW5vZGVzLnRv"): "steps",      # button steps -> JSON url
+    _stored("Ynp6aHIudG8="): "htmx",           # htmx button -> HX-Redirect
+}
+RESOLVER_HOSTS = tuple(_RESOLVER_HOSTS)
 
 # Solver hosts whose result can be downloaded directly without browser cookies.
-DIRECT_AFTER_SOLVE_HOSTS = ("bzzhr.to",)
+DIRECT_AFTER_SOLVE_HOSTS = tuple(
+    host for host, variant in _RESOLVER_HOSTS.items() if variant == "htmx")
 
 # Hosts with countdown + form (op=download2).
-FORM_HOSTS = ("filekeeper.net",)
+FORM_HOSTS = (_stored("ZmlsZWtlZXBlci5uZXQ="),)
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -70,6 +87,15 @@ def needs_form_resolution(link: str) -> bool:
     return _host_matches(link, FORM_HOSTS)
 
 
+def resolver_variant(link: str) -> str | None:
+    """``token`` | ``steps`` | ``htmx`` for a solver host, else ``None``."""
+    host = host_of(link)
+    for name, variant in _RESOLVER_HOSTS.items():
+        if host == name or host.endswith("." + name):
+            return variant
+    return None
+
+
 def classify(link: str) -> str:
     """``resolver`` | ``form`` | ``direct``."""
     if needs_resolution(link):
@@ -105,9 +131,9 @@ def filename_from_content_disposition(value: str | None) -> str | None:
 def filename_from_link(link: str) -> str:
     """Local file name for a link.
 
-    FuckingFast links carry the name in the fragment (``.../id#name.rar``),
-    otherwise the last path segment is used (without the query, so signed
-    URLs do not produce unusable names).
+    Some hosts carry the name in the fragment (``.../id#name.rar``), otherwise
+    the last path segment is used (without the query, so signed URLs do not
+    produce unusable names).
     """
     link = link.strip()
     if "#" in link:
@@ -139,7 +165,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 30) -> dict:
-    """Get the direct download link for a FileKeeper-style link.
+    """Get the direct download link for a countdown-and-form page.
 
     Open the page, wait for the countdown, then submit the same form the
     "Free download" button submits (op=download2) and return the redirect
@@ -149,7 +175,7 @@ def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 
     on_wait = on_wait or (lambda seconds: None)
 
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = network.build_opener(urllib.request.HTTPCookieProcessor(jar))
     headers = {"User-Agent": BROWSER_UA}
 
     with opener.open(urllib.request.Request(link, headers=headers), timeout=timeout) as r:
@@ -187,7 +213,7 @@ def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 
         "method_free": info.get("method") or "Free download",
         "down_direct": "1",
     }).encode()
-    poster = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+    poster = network.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
     request = urllib.request.Request(page_url, data=form, headers={**headers, "Referer": page_url})
     location = None
     status = 0

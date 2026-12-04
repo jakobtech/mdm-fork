@@ -1,8 +1,8 @@
 """End-to-end test of the captcha solver – without a real hoster.
 
-Phase 1: A real Chrome walks through all three solver paths:
-         fuckingfast (Turnstile token + POST /f/<id>/go), datanodes
-         (button click + JSON url) and bzzhr (htmx button + HX-Redirect).
+Phase 1: A real Chrome walks through all three solver paths: token
+         (Turnstile token + POST /f/<id>/go), steps (button click + JSON
+         url) and htmx (htmx button + HX-Redirect).
 Phase 2: The full app pipeline: create a batch -> the engine resolves the link
          through the solver -> the download (with the browser cookies) lands in
          the automatically created subfolder.
@@ -30,28 +30,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-HOSTS = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
+from vireo import providers  # noqa: E402
+
+# The known hosts are not spelled out in this repository.
+TOKEN_HOST, STEPS_HOST, HTMX_HOST = providers.RESOLVER_HOSTS
+HOSTS = (TOKEN_HOST, STEPS_HOST, HTMX_HOST)
 PAYLOAD = os.urandom(12 * 1024 * 1024)
 COOKIE = "cf_clearance=test123"
 
-FF_PAGE = """<!doctype html><html><head><title>FuckingFast</title></head><body>
+TOKEN_PAGE = """<!doctype html><html><head><title>File host (token)</title></head><body>
 <div class="cf-turnstile"></div>
 <script>window.turnstileToken = "0" + "x".repeat(40);</script>
 </body></html>"""
 
-DN_PAGE = """<!doctype html><html><head><title>DataNodes</title></head><body>
+STEPS_PAGE = """<!doctype html><html><head><title>File host (steps)</title></head><body>
 <button id="go">Continue to Download</button>
 <script>
 document.getElementById('go').onclick = () => { fetch('/api/dn', {method: 'POST'}); };
 </script>
 </body></html>"""
 
-BZZ_PAGE = """<!doctype html><html><head><title>BZZHR</title></head><body>
+HTMX_PAGE = """<!doctype html><html><head><title>File host (htmx)</title></head><body>
 <a class="download-btn" hx-get="/bzz/download?t=1">Download File</a>
 </body></html>"""
 
 # Turnstile widget, but never a token: the solver has to abort cleanly.
-BROKEN_PAGE = """<!doctype html><html><head><title>FuckingFast</title></head><body>
+BROKEN_PAGE = """<!doctype html><html><head><title>File host (token)</title></head><body>
 <div class="cf-turnstile"></div>
 </body></html>"""
 
@@ -108,17 +112,17 @@ class _Handler(BaseHTTPRequestHandler):
         if path.startswith("/files/"):
             self._serve_file()
         elif path == "/abc123":
-            self._send(200, FF_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
+            self._send(200, TOKEN_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
         elif path == "/broken":
             self._send(200, BROKEN_PAGE.encode())
         elif path == "/xyz":
-            self._send(200, DN_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
+            self._send(200, STEPS_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
         elif path == "/bzz":
-            self._send(200, BZZ_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
+            self._send(200, HTMX_PAGE.encode(), headers={"Set-Cookie": COOKIE + "; Path=/; Secure"})
         elif path == "/bzz/download":
-            self._send(204, headers={"HX-Redirect": self.directs["bzz"]})
+            self._send(204, headers={"HX-Redirect": self.directs["htmx"]})
         elif path == "/api/dn":
-            self._send(200, b'{"url": "' + self.directs["dn"].encode() + b'"}',
+            self._send(200, b'{"url": "' + self.directs["steps"].encode() + b'"}',
                        content_type="application/json")
         else:
             self._send(404, b"not found", content_type="text/plain")
@@ -127,9 +131,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if path == "/f/abc123/go":
-            self._send(200, b"", headers={"HX-Redirect": self.directs["ff"]})
+            self._send(200, b"", headers={"HX-Redirect": self.directs["token"]})
         elif path == "/api/dn":
-            self._send(200, b'{"url": "' + self.directs["dn"].encode() + b'"}',
+            self._send(200, b'{"url": "' + self.directs["steps"].encode() + b'"}',
                        content_type="application/json")
         else:
             self._send(404, b"not found", content_type="text/plain")
@@ -142,7 +146,7 @@ def _make_cert(tmp: str) -> tuple[str, str]:
     cert, key = os.path.join(tmp, "cert.pem"), os.path.join(tmp, "key.pem")
     subprocess.run(
         ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-         "-keyout", key, "-out", cert, "-subj", "/CN=fuckingfast.co",
+         "-keyout", key, "-out", cert, "-subj", f"/CN={TOKEN_HOST}",
          "-addext", "subjectAltName=" + ",".join(f"DNS:{h}" for h in HOSTS)],
         check=True, capture_output=True,
     )
@@ -153,14 +157,14 @@ def _engine_phase(tmp: str, expected_url: str) -> str:
     """Batch -> solver -> download into the automatically created folder."""
     from PyQt6.QtCore import QCoreApplication
 
-    from mdmfork.engine import DownloadManager
-    from mdmfork.store import Settings
+    from vireo.engine import DownloadManager
+    from vireo.store import Settings
 
     app = QCoreApplication.instance() or QCoreApplication([])
     target = os.path.join(tmp, "downloads")
     settings = Settings(download_dir=target, connections=2, max_parallel=1, solver_timeout=8)
     manager = DownloadManager(settings)
-    manager.add_batch(["https://fuckingfast.co/abc123#Fake.part01.rar"], target, "Fake", False)
+    manager.add_batch([f"https://{TOKEN_HOST}/abc123#Fake.part01.rar"], target, "Fake", False)
     job = manager.jobs[manager.order[0]]
     manager.start_all()
 
@@ -182,8 +186,8 @@ def _engine_phase(tmp: str, expected_url: str) -> str:
 
 
 def main() -> int:
-    from mdmfork import solver as solver_module
-    from mdmfork.solver import TurnstileSolver, find_browsers
+    from vireo import solver as solver_module
+    from vireo.solver import TurnstileSolver, find_browsers
 
     if solver_module.nodriver is None:
         print("SKIPPED: nodriver is not installed")
@@ -197,7 +201,7 @@ def main() -> int:
         print("SKIPPED: openssl is missing (needed for the local test certificate)")
         return 0
 
-    tmp = tempfile.mkdtemp(prefix="mdm-solver-test-")
+    tmp = tempfile.mkdtemp(prefix="vireo-solver-test-")
     cert, key = _make_cert(tmp)
 
     # File server (HTTP, like a CDN) – the downloader does not verify certificates.
@@ -206,9 +210,9 @@ def main() -> int:
     threading.Thread(target=file_server.serve_forever, daemon=True).start()
     base = f"http://localhost:{file_port}"
     _Handler.directs = {
-        "ff": f"{base}/files/Fake.part01.rar",
-        "dn": f"{base}/files/DN.part01.rar",
-        "bzz": f"{base}/files/BZZ.rar",
+        "token": f"{base}/files/Fake.part01.rar",
+        "steps": f"{base}/files/Steps.part01.rar",
+        "htmx": f"{base}/files/Htmx.rar",
     }
 
     # Hoster pages (HTTPS) – Chrome is told to resolve the names here.
@@ -244,9 +248,9 @@ def main() -> int:
         solver = TurnstileSolver(profile_dir=os.path.join(tmp, "profile"), timeout=8, show_window=False)
         try:
             cases = [
-                ("fuckingfast", "https://fuckingfast.co/abc123#Fake.part01.rar", _Handler.directs["ff"]),
-                ("datanodes", "https://datanodes.to/xyz#DN.part01.rar", _Handler.directs["dn"]),
-                ("bzzhr", "https://bzzhr.to/bzz#BZZ.rar", _Handler.directs["bzz"]),
+                ("token", f"https://{TOKEN_HOST}/abc123#Fake.part01.rar", _Handler.directs["token"]),
+                ("steps", f"https://{STEPS_HOST}/xyz#Steps.part01.rar", _Handler.directs["steps"]),
+                ("htmx", f"https://{HTMX_HOST}/bzz#Htmx.rar", _Handler.directs["htmx"]),
             ]
             for name, link, expected in cases:
                 try:
@@ -254,7 +258,7 @@ def main() -> int:
                     direct = result.get("direct_url")
                     assert direct == expected, f"direct_url={direct!r}, expected {expected!r}"
                     assert result.get("user_agent"), "no user agent read"
-                    if name == "fuckingfast":
+                    if name == "token":
                         cookies = result.get("cookies") or {}
                         assert "cf_clearance" in cookies, f"Cookies: {list(cookies)}"
                     print(f"  OK   {name}: {direct}")
@@ -269,7 +273,7 @@ def main() -> int:
                 try:
                     started = time.monotonic()
                     try:
-                        solver.get_direct_link("https://fuckingfast.co/broken#X.rar", timeout=1)
+                        solver.get_direct_link(f"https://{TOKEN_HOST}/broken#X.rar", timeout=1)
                         raise AssertionError("solver should have aborted without a token")
                     except RuntimeError as e:
                         assert "Turnstile" in str(e), str(e)
@@ -277,7 +281,7 @@ def main() -> int:
                           f"({time.monotonic() - started:.1f}s)")
                 finally:
                     TurnstileSolver.USER_SOLVE_TIME = original_user_time
-                again = solver.get_direct_link("https://fuckingfast.co/abc123#Fake.part01.rar", timeout=8)
+                again = solver.get_direct_link(f"https://{TOKEN_HOST}/abc123#Fake.part01.rar", timeout=8)
                 assert again["direct_url"] == _Handler.directs["ff"], again.get("direct_url")
                 print("  OK   recovery after error: next link resolved again")
             except Exception as e:
@@ -287,7 +291,7 @@ def main() -> int:
             solver.stop()
 
         try:
-            detail = _engine_phase(tmp, _Handler.directs["ff"])
+            detail = _engine_phase(tmp, _Handler.directs["token"])
             print(f"  OK   app pipeline (batch -> solver -> download): {detail}")
         except Exception as e:
             failures += 1

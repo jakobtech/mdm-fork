@@ -1,4 +1,4 @@
-"""Main window in the style of Mister Download Manager."""
+"""Main window of the app."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import (
     QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME
+from .. import APP_NAME, integrity, network
+from ..batch import plural_links
 from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
 from .add_dialog import AddLinksDialog
@@ -82,6 +83,8 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(700)
+        self._adapter_ticks = 0
+        self._refresh_adapter()
         self._tick()
 
     # -- Layout -------------------------------------------------------------
@@ -166,9 +169,11 @@ class MainWindow(QMainWindow):
         self.count_label = QLabel("0 downloads")
         self.log_label = QLabel("")
         self.solver_label = QLabel("")
+        self.adapter_label = QLabel("")
         self.statusBar().addWidget(self.count_label)
         self.statusBar().addWidget(self.log_label, 1)
         self.statusBar().addWidget(self.solver_label)
+        self.statusBar().addPermanentWidget(self.adapter_label)
         self.statusBar().addPermanentWidget(QLabel("Total:"))
         self.statusBar().addPermanentWidget(self.speed_label)
 
@@ -210,7 +215,7 @@ class MainWindow(QMainWindow):
         self._rows[job.id] = row
 
         name = QTableWidgetItem(job.filename)
-        name.setToolTip(f"{job.url}\n→ {job.dest}")
+        name.setToolTip(self._job_tooltip(job))
         self.table.setItem(row, 0, name)
         self.table.setItem(row, 1, QTableWidgetItem(job.group))
         self.table.setItem(row, 2, QTableWidgetItem("…"))
@@ -234,7 +239,7 @@ class MainWindow(QMainWindow):
             self._rebuild_table()
             return
         self.table.item(row, 0).setText(job.filename)
-        self.table.item(row, 0).setToolTip(f"{job.url}\n→ {job.dest}")
+        self.table.item(row, 0).setToolTip(self._job_tooltip(job))
         self.table.item(row, 1).setText(job.group)
         self.table.item(row, 2).setText(human_size(job.size))
         bar = self._bars.get(job.id)
@@ -249,6 +254,16 @@ class MainWindow(QMainWindow):
         status.setToolTip(job.detail or job.error or "")
         self.table.item(row, 6).setText(job.host)
         self._apply_row_filter(job, row)
+
+    @staticmethod
+    def _job_tooltip(job: Job) -> str:
+        text = f"{job.url}\n→ {job.dest}"
+        if job.hash:
+            text += f"\n{integrity.label(job.hash_algo)}: {job.hash}"
+        if job.expected and job.hash:
+            text += "\n✓ matches the expected checksum" if job.hash.lower() == job.expected[1].lower() \
+                else "\n✗ does not match the expected checksum"
+        return text
 
     def _on_job_added(self, job_id: str) -> None:
         if self._closing:
@@ -356,9 +371,13 @@ class MainWindow(QMainWindow):
         self.settings.download_dir = base_dir
         self.settings.skip_existing = skip
         self.settings.save()
-        self.engine.add_batch(urls, base_dir, folder, skip)
+        hashes = dialog.hashes()
+        self.engine.add_batch(urls, base_dir, folder, skip, hashes)
         self.filters.setCurrentRow(0)
-        self.statusBar().showMessage(f"{len(urls)} link(s) added", 5000)
+        message = f"{plural_links(len(urls))} added"
+        if hashes:
+            message += f" · {len(hashes)} checksums"
+        self.statusBar().showMessage(message, 5000)
 
     def _selected_ids(self) -> list[str]:
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
@@ -412,6 +431,23 @@ class MainWindow(QMainWindow):
 
     def _settings(self) -> None:
         SettingsDialog(self.settings, self).exec()
+        self._refresh_adapter()
+
+    def _refresh_adapter(self) -> None:
+        """Show which adapter the app is pinned to (and whether it is up)."""
+        adapter = (self.settings.adapter or "").strip()
+        if not adapter:
+            self.adapter_label.setText("Adapter: default route")
+            self.adapter_label.setStyleSheet("color: #9aa1ad;")
+            return
+        try:
+            address = network.resolve(adapter)
+        except network.AdapterError:
+            self.adapter_label.setText(f"Adapter: {adapter} – unavailable")
+            self.adapter_label.setStyleSheet("color: #ef4444;")
+            return
+        self.adapter_label.setText(f"Adapter: {adapter} · {address}")
+        self.adapter_label.setStyleSheet("color: #22c55e;")
 
     def _context_menu(self, position) -> None:
         ids = self._selected_ids()
@@ -423,6 +459,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Open in folder", self._open_folder)
         menu.addAction("Copy link", self._copy_link)
+        hashed = [self.engine.jobs[i] for i in ids if i in self.engine.jobs and self.engine.jobs[i].hash]
+        if hashed:
+            menu.addAction(f"Copy {integrity.label(hashed[0].hash_algo)}", self._copy_hash)
         menu.addSeparator()
         menu.addAction("Remove from list", lambda: [self.engine.remove(i) for i in ids])
         menu.exec(self.table.viewport().mapToGlobal(position))
@@ -438,8 +477,21 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(job.resolved_url or job.url)
             self.statusBar().showMessage("Link copied", 3000)
 
+    def _copy_hash(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        for job_id in self._selected_ids():
+            job = self.engine.jobs.get(job_id)
+            if job is not None and job.hash:
+                QApplication.clipboard().setText(job.hash)
+                self.statusBar().showMessage(f"{integrity.label(job.hash_algo)} copied", 3000)
+                return
+
     # -- Status bar ---------------------------------------------------------
     def _tick(self) -> None:
+        self._adapter_ticks += 1
+        if self._adapter_ticks % 7 == 0:
+            self._refresh_adapter()
         jobs = list(self.engine.jobs.values())
         active = [j for j in jobs if j.status in ("downloading", "resolving")]
         finished = [j for j in jobs if j.status in ("done", "skipped")]

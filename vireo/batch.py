@@ -15,7 +15,7 @@ import os
 import re
 import time
 
-from . import providers
+from . import integrity, providers
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -39,6 +39,8 @@ def parse_links(text: str) -> list[str]:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
+        if integrity.looks_like_hash(line):
+            continue  # checksum line, belongs to the batch but is no link
         for token in re.split(r"[\s,;\"']+", line):
             token = token.strip().strip("<>")
             if not token or token.startswith("#"):
@@ -109,6 +111,16 @@ def unique_folder(base_dir: str, name: str) -> str:
     return candidate
 
 
+def plural_links(count: int) -> str:
+    """\"1 link\" for a single link, \"12 links\" for a batch."""
+    return f"{count} link" if count == 1 else f"{count} links"
+
+
+def plural_checksums(count: int) -> str:
+    """\"1 checksum\" / \"12 checksums\"."""
+    return f"{count} checksum" if count == 1 else f"{count} checksums"
+
+
 def describe(links: list[str]) -> str:
     """Short summary of the detected hosts for the dialog."""
     if not links:
@@ -117,4 +129,4 @@ def describe(links: list[str]) -> str:
     for link in links:
         counts[providers.host_of(link) or "unknown"] = counts.get(providers.host_of(link) or "unknown", 0) + 1
     parts = ", ".join(f"{host} ({n}×)" for host, n in sorted(counts.items(), key=lambda kv: -kv[1])[:4])
-    return f"{len(links)} link(s): {parts}"
+    return f"{plural_links(len(links))}: {parts}"

@@ -16,17 +16,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MDM_FORK_HOME", tempfile.mkdtemp(prefix="mdm-flow-home-"))
+os.environ.setdefault("VIREO_HOME", tempfile.mkdtemp(prefix="vireo-flow-home-"))
 
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-from mdmfork import batch  # noqa: E402
-from mdmfork.engine import DownloadManager  # noqa: E402
-from mdmfork.store import Settings, load_queue, save_queue  # noqa: E402
-from mdmfork.ui.add_dialog import AddLinksDialog  # noqa: E402
-from mdmfork.ui.mainwindow import MainWindow  # noqa: E402
-from mdmfork.ui.settings_dialog import SettingsDialog  # noqa: E402
-from mdmfork.ui.theme import STYLESHEET  # noqa: E402
+from vireo import batch  # noqa: E402
+from vireo.engine import DownloadManager  # noqa: E402
+from vireo.store import Settings, load_queue, save_queue  # noqa: E402
+from vireo.ui.add_dialog import AddLinksDialog  # noqa: E402
+from vireo.ui.mainwindow import MainWindow  # noqa: E402
+from vireo.ui.settings_dialog import SettingsDialog  # noqa: E402
+from vireo.ui.theme import STYLESHEET  # noqa: E402
 
 FILES = {
     "/dl/Alpha.part01.rar": os.urandom(2 * 1024 * 1024),
@@ -82,8 +82,8 @@ def _wait(app, predicate, timeout=60.0):
 
 
 def _fresh_home() -> str:
-    home = tempfile.mkdtemp(prefix="mdm-flow-home-")
-    os.environ["MDM_FORK_HOME"] = home
+    home = tempfile.mkdtemp(prefix="vireo-flow-home-")
+    os.environ["VIREO_HOME"] = home
     return home
 
 
@@ -247,7 +247,7 @@ def test_folder_collision(app):
         handle.write(b"x")
     settings = Settings(download_dir=target)
     dialog = AddLinksDialog(settings)
-    dialog.links.setPlainText("https://fuckingfast.co/a#Spiel.part01.rar")
+    dialog.links.setPlainText("https://files.test/a#Spiel.part01.rar")
     app.processEvents()
     assert dialog.folder_edit.text() == "Spiel (2)", dialog.folder_edit.text()
     assert batch.group_name_for(["https://x/a#Spiel.part01.rar"]) == "Spiel"

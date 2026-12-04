@@ -17,11 +17,11 @@ jobs:
       - name: Build EXE
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name MDM-Fork --collect-all nodriver --collect-all curl_cffi main.py
+          --name Vireo --collect-all nodriver --collect-all curl_cffi main.py
       - uses: actions/upload-artifact@v4
         with:
-          name: MDM-Fork-Windows
-          path: dist/MDM-Fork.exe
+          name: Vireo-Windows
+          path: dist/Vireo.exe
 
   linux:
     runs-on: ubuntu-22.04
@@ -39,8 +39,8 @@ jobs:
       - name: Build binary
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name MDM-Fork --collect-all nodriver --collect-all curl_cffi main.py
+          --name Vireo --collect-all nodriver --collect-all curl_cffi main.py
       - uses: actions/upload-artifact@v4
         with:
-          name: MDM-Fork-Linux
-          path: dist/MDM-Fork
+          name: Vireo-Linux
+          path: dist/Vireo

@@ -16,17 +16,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mdmfork import batch, providers
-from mdmfork.segmented import SegmentedDownload, probe
-from mdmfork.single import download_single
+from vireo import batch, providers
+from vireo.segmented import SegmentedDownload, probe
+from vireo.single import download_single
+
+# The built-in hosts are not spelled out in this repository; tests use them
+# through the module so the names never appear in the source.
+TOKEN_HOST, STEPS_HOST, HTMX_HOST = providers.RESOLVER_HOSTS
+FORM_HOST = providers.FORM_HOSTS[0]
 
 
 # -- Batch / folder names ---------------------------------------------------
 def test_group_names():
     urls = [
-        "https://fuckingfast.co/a#MeinSpiel.part01.rar",
-        "https://fuckingfast.co/b#MeinSpiel.part02.rar",
-        "https://fuckingfast.co/c#MeinSpiel.part03.rar",
+        "https://files.test/a#MeinSpiel.part01.rar",
+        "https://files.test/b#MeinSpiel.part02.rar",
+        "https://files.test/c#MeinSpiel.part03.rar",
     ]
     assert batch.group_name_for(urls) == "MeinSpiel", batch.group_name_for(urls)
 
@@ -42,9 +47,9 @@ def test_group_names():
 
 
 def test_parse_links():
-    text = "fuckingfast.co/a#x.rar\nhttps://b.test/f.zip, https://b.test/f.zip\n# comment\n\n"
+    text = "files.test/a#x.rar\nhttps://b.test/f.zip, https://b.test/f.zip\n# comment\n\n"
     links = batch.parse_links(text)
-    assert links == ["https://fuckingfast.co/a#x.rar", "https://b.test/f.zip"], links
+    assert links == ["https://files.test/a#x.rar", "https://b.test/f.zip"], links
 
 
 def test_unique_folder():
@@ -57,14 +62,19 @@ def test_unique_folder():
 
 # -- Provider ---------------------------------------------------------------
 def test_providers():
-    assert providers.classify("https://fuckingfast.co/abc123#a.rar") == "resolver"
-    assert providers.classify("https://datanodes.to/xyz") == "resolver"
-    assert providers.classify("https://bzzhr.to/x") == "resolver"
-    assert providers.classify("https://filekeeper.net/x") == "form"
+    assert providers.classify(f"https://{TOKEN_HOST}/abc123#a.rar") == "resolver"
+    assert providers.classify(f"https://{STEPS_HOST}/xyz") == "resolver"
+    assert providers.classify(f"https://{HTMX_HOST}/x") == "resolver"
+    assert providers.classify(f"https://{FORM_HOST}/x") == "form"
     assert providers.classify("https://github.com/o/r/releases/download/v1/x.zip") == "direct"
-    assert providers.classify("https://notfuckingfast.co.evil.com/x") == "direct"
+    assert providers.classify(f"https://not{TOKEN_HOST}.evil.com/x") == "direct"
 
-    assert providers.filename_from_link("https://fuckingfast.co/abc#Cool.Game.part01.rar") == "Cool.Game.part01.rar"
+    assert providers.resolver_variant(f"https://{TOKEN_HOST}/abc123#a.rar") == "token"
+    assert providers.resolver_variant(f"https://{STEPS_HOST}/xyz") == "steps"
+    assert providers.resolver_variant(f"https://{HTMX_HOST}/x") == "htmx"
+    assert providers.resolver_variant("https://b.test/x") is None
+
+    assert providers.filename_from_link(f"https://{TOKEN_HOST}/abc#Cool.Game.part01.rar") == "Cool.Game.part01.rar"
     assert providers.filename_from_link("https://x.test/dir/file.zip?token=1") == "file.zip"
     assert providers.filename_from_link("https://x.test/") == "x.test"
 

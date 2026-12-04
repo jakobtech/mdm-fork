@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-label="Vireo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0c0d11"/>
+      <stop offset="0.55" stop-color="#14161c"/>
+      <stop offset="1" stop-color="#1a1d25"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.35" r="0.6">
+      <stop offset="0" stop-color="#2f6fed" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#2f6fed" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3d7bf5"/>
+      <stop offset="1" stop-color="#2456c9"/>
+    </linearGradient>
+    <linearGradient id="bar1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3d7bf5"/>
+      <stop offset="1" stop-color="#2f6fed"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="340" fill="url(#bg)"/>
+  <rect width="1280" height="340" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1279" height="339" fill="none" stroke="#2a2d35"/>
+
+  <g>
+    <rect x="88" y="70" width="64" height="64" rx="17" fill="url(#mark)"/>
+    <path d="M120 86v22m0 0l-9-9m9 9l9-9" fill="none" stroke="#ffffff" stroke-width="5"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M104 114h32" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <text x="176" y="112" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="52" font-weight="800" letter-spacing="-0.5" fill="#ffffff">Vireo</text>
+  <text x="178" y="148" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="21" fill="#9aa1ad">Batch downloads, Turnstile solver, adapter lock</text>
+
+  <g font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#8f97a5">
+    <g>
+      <rect x="88" y="184" width="104" height="34" rx="17" fill="#1e222b" stroke="#2f343f"/>
+      <text x="112" y="206">Windows</text>
+    </g>
+    <g>
+      <rect x="204" y="184" width="78" height="34" rx="17" fill="#1e222b" stroke="#2f343f"/>
+      <text x="228" y="206">Linux</text>
+    </g>
+    <g>
+      <rect x="294" y="184" width="104" height="34" rx="17" fill="#1e222b" stroke="#2f343f"/>
+      <text x="316" y="206">Chrome</text>
+    </g>
+    <g>
+      <rect x="410" y="184" width="126" height="34" rx="17" fill="#1e222b" stroke="#2f343f"/>
+      <text x="432" y="206">Segments</text>
+    </g>
+    <g>
+      <rect x="550" y="184" width="152" height="34" rx="17" fill="#1e222b" stroke="#2f343f"/>
+      <text x="572" y="206">Adapter lock</text>
+    </g>
+  </g>
+
+  <g>
+    <rect x="812" y="62" width="380" height="216" rx="18" fill="#16181e" stroke="#2a2d35"/>
+    <text x="844" y="104" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
+          font-size="13" font-weight="700" letter-spacing="1.4" fill="#6f7787">DOWNLOADS</text>
+
+    <g font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#c6ccd8">
+      <text x="844" y="146">MyGame.part1.rar</text>
+      <text x="844" y="188">MyGame.part2.rar</text>
+      <text x="844" y="230">MyGame.part3.rar</text>
+    </g>
+    <g font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#8f97a5">
+      <text x="1120" y="146">42 %</text>
+      <text x="1120" y="188">Done</text>
+      <text x="1120" y="230">13 %</text>
+    </g>
+
+    <rect x="844" y="156" width="256" height="8" rx="4" fill="#242832"/>
+    <rect x="844" y="156" width="108" height="8" rx="4" fill="url(#bar1)"/>
+    <rect x="844" y="198" width="256" height="8" rx="4" fill="#242832"/>
+    <rect x="844" y="198" width="256" height="8" rx="4" fill="#2f6fed"/>
+    <rect x="844" y="240" width="256" height="8" rx="4" fill="#242832"/>
+    <rect x="844" y="240" width="34" height="8" rx="4" fill="url(#bar1)"/>
+  </g>
+</svg>

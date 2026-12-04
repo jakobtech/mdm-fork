@@ -1,4 +1,4 @@
-"""Dark theme in the style of Mister Download Manager."""
+"""Dark theme of the app."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import tempfile
 # Qt no longer draws the QSpinBox arrows once the widget is styled via QSS.
 # So two tiny SVG arrows are written next to it at startup (no extra asset
 # needed in the build).
-_ICON_DIR = os.path.join(tempfile.gettempdir(), "mdm-fork-ui")
+_ICON_DIR = os.path.join(tempfile.gettempdir(), "vireo-ui")
 
 
 def _write_icon(name: str, svg: str) -> str:
@@ -77,11 +77,16 @@ QProgressBar {
 }
 QProgressBar::chunk { background: #2f6fed; border-radius: 5px; }
 
-QLineEdit, QPlainTextEdit, QSpinBox {
+QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
     background: #1b1d23; border: 1px solid #2a2d35; border-radius: 6px;
     padding: 7px 9px; selection-background-color: #2f6fed;
 }
-QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus { border-color: #3d7bf5; }
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus { border-color: #3d7bf5; }
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox QAbstractItemView {
+    background: #1f2229; border: 1px solid #2f343f; color: #e6e8ee;
+    selection-background-color: #2f6fed; outline: 0; padding: 4px;
+}
 
 QSpinBox::up-button {
     subcontrol-origin: border; subcontrol-position: top right; width: 18px;

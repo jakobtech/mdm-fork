@@ -12,14 +12,14 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("MDM_FORK_HOME", tempfile.mkdtemp(prefix="mdm-fork-test-"))
+os.environ.setdefault("VIREO_HOME", tempfile.mkdtemp(prefix="vireo-test-"))
 
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-from mdmfork.store import Settings  # noqa: E402
-from mdmfork.ui.theme import STYLESHEET  # noqa: E402
-from mdmfork.ui.mainwindow import MainWindow  # noqa: E402
-from mdmfork.ui.add_dialog import AddLinksDialog  # noqa: E402
+from vireo.store import Settings  # noqa: E402
+from vireo.ui.theme import STYLESHEET  # noqa: E402
+from vireo.ui.mainwindow import MainWindow  # noqa: E402
+from vireo.ui.add_dialog import AddLinksDialog  # noqa: E402
 
 
 def main() -> int:
@@ -32,8 +32,8 @@ def main() -> int:
     assert window.table.columnCount() == 7
 
     window.engine.add_batch(
-        ["https://fuckingfast.co/a#Test.part01.rar", "https://fuckingfast.co/b#Test.part02.rar"],
-        tempfile.mkdtemp(prefix="mdm-target-"),
+        ["https://files.test/a#Test.part01.rar", "https://files.test/b#Test.part02.rar"],
+        tempfile.mkdtemp(prefix="vireo-target-"),
         "Test",
         False,
     )
@@ -50,7 +50,7 @@ def main() -> int:
 
     dialog = AddLinksDialog(settings, window)
     dialog.links.setPlainText(
-        "https://fuckingfast.co/a#Spiel.part01.rar\nhttps://fuckingfast.co/b#Spiel.part02.rar"
+        "https://files.test/a#Spiel.part01.rar\nhttps://files.test/b#Spiel.part02.rar"
     )
     app.processEvents()
     assert dialog.folder_edit.text() == "Spiel", dialog.folder_edit.text()

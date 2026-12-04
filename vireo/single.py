@@ -11,6 +11,8 @@ except Exception:  # pragma: no cover - optional dependency
 
 import urllib.request
 
+from . import network
+
 
 def download_single(url: str, path: str, headers: dict | None = None, should_stop=None,
                     on_progress=None, on_size=None, timeout: int = 60) -> bool:
@@ -30,7 +32,8 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
 
     if curl_requests is not None:
         session = curl_requests.Session(impersonate="chrome")
-        r = session.get(url, headers=req_headers, stream=True, timeout=timeout, allow_redirects=True)
+        r = session.get(url, headers=req_headers, stream=True, timeout=timeout,
+                        allow_redirects=True, interface=network.curl_interface())
         try:
             if r.status_code >= 400:
                 raise RuntimeError(f"HTTP {r.status_code} from server")

@@ -70,8 +70,8 @@ def _install_qt_stub() -> None:
 
 _install_qt_stub()
 
-from mdmfork.engine import DownloadManager  # noqa: E402
-from mdmfork.store import Settings  # noqa: E402
+from vireo.engine import DownloadManager  # noqa: E402
+from vireo.store import Settings  # noqa: E402
 
 
 # -- Test server ------------------------------------------------------------
@@ -183,6 +183,20 @@ def test_queue_pause_resume_remove():
         manager.remove(job_id, delete_files=True)
         assert job_id not in manager.jobs
         assert not os.path.exists(job.dest)
+        manager.shutdown()
+
+
+def test_refuses_without_adapter():
+    """With a bound adapter that is gone, nothing may be sent at all."""
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(download_dir=tmp, adapter="vireo-no-such-adapter-42")
+        manager = DownloadManager(settings)
+        manager.add_batch(["https://example.invalid/c#Blocked.part01.rar"], tmp, "Group", False)
+        job = manager.jobs[manager.order[0]]
+        manager.start_all()
+        assert _wait_until(lambda: job.status == "error"), job.status
+        assert "adapter" in job.error.lower(), job.error
+        assert not os.path.exists(job.dest), job.dest
         manager.shutdown()
 
 

@@ -1,4 +1,4 @@
-"""Dialog: add many links at once, with an automatic subfolder."""
+"""Dialog: add one link or a whole batch, with an automatic subfolder."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
 )
 
-from .. import batch
+from .. import batch, integrity
 
 
 class AddLinksDialog(QDialog):
@@ -18,6 +18,7 @@ class AddLinksDialog(QDialog):
         self.settings = settings
         self._manual = False
         self._urls: list[str] = []
+        self._hashes: dict[str, tuple[str, str]] = {}
         self.setWindowTitle("Add links")
         self.setMinimumWidth(760)
 
@@ -25,11 +26,12 @@ class AddLinksDialog(QDialog):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
 
-        heading = QLabel("Multiple links at once")
+        heading = QLabel("Add links")
         heading.setObjectName("h1")
         sub = QLabel(
-            "One link per line. All links are downloaded into a subfolder that is "
-            "created automatically from the file names (e.g. \u201cMyGame\u201d)."
+            "One link per line \u2013 a single link works just as well. Everything is "
+            "downloaded into one subfolder, named automatically from the file names "
+            "(e.g. \u201cMyGame\u201d)."
         )
         sub.setObjectName("muted")
         sub.setWordWrap(True)
@@ -39,9 +41,10 @@ class AddLinksDialog(QDialog):
         self.links = QPlainTextEdit()
         self.links.setMinimumHeight(200)
         self.links.setPlaceholderText(
-            "https://fuckingfast.co/abc123#MeinSpiel.part01.rar\n"
-            "https://fuckingfast.co/def456#MeinSpiel.part02.rar\n"
-            "https://fuckingfast.co/ghi789#MeinSpiel.part03.rar"
+            "https://files.example.com/abc123#MyGame.part01.rar\n"
+            "https://files.example.com/def456#MyGame.part02.rar\n"
+            "https://files.example.com/ghi789#MyGame.part03.rar\n"
+            "sha256:9f86d081884c7d65…  MyGame.part01.rar  (checksums are optional)"
         )
         root.addWidget(self.links, 1)
 
@@ -129,8 +132,13 @@ class AddLinksDialog(QDialog):
             self.dir_edit.setText(path)
 
     def _refresh(self) -> None:
-        self._urls = batch.parse_links(self.links.toPlainText())
-        self.info.setText(batch.describe(self._urls))
+        text = self.links.toPlainText()
+        self._urls = batch.parse_links(text)
+        self._hashes = integrity.parse_hashes(text)
+        info = batch.describe(self._urls)
+        if self._hashes:
+            info += f" \u00b7 {batch.plural_checksums(len(self._hashes))} to check"
+        self.info.setText(info)
         self.folder_edit.setEnabled(self.auto_check.isChecked())
         if not self.auto_check.isChecked():
             self.folder_edit.setText("")
@@ -155,6 +163,10 @@ class AddLinksDialog(QDialog):
     def values(self) -> tuple[list[str], str, str, bool]:
         folder = self.folder_edit.text().strip() if self.auto_check.isChecked() else ""
         return self._urls, self.dir_edit.text().strip(), folder, self.skip_check.isChecked()
+
+    def hashes(self) -> dict[str, tuple[str, str]]:
+        """Expected checksums from the same box: filename -> (algorithm, digest)."""
+        return dict(self._hashes)
 
     def accept(self) -> None:
         urls, base, folder, _ = self.values()
