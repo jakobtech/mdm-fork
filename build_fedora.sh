@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baut eine einzelne ausführbare Datei für Fedora/Linux.
+# Builds a single executable file for Fedora/Linux.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,5 +19,5 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     main.py
 
 echo
-echo "Fertig: $(pwd)/dist/MDM-Fork"
-echo "Hinweis: chromium (oder google-chrome) muss installiert sein: sudo dnf install chromium"
+echo "Done: $(pwd)/dist/MDM-Fork"
+echo "Note: chromium (or google-chrome) must be installed: sudo dnf install chromium"

@@ -1,4 +1,4 @@
-"""Einstellungen und Warteschlange als JSON im Benutzerprofil."""
+"""Settings and queue stored as JSON in the user profile."""
 
 from __future__ import annotations
 

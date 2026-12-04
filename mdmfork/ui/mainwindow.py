@@ -1,4 +1,4 @@
-"""Hauptfenster im Stil von Mister Download Manager."""
+"""Main window in the style of Mister Download Manager."""
 
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ from .add_dialog import AddLinksDialog
 from .settings_dialog import SettingsDialog
 
 STATUS_LABELS = {
-    "queued": "Warteschlange",
-    "resolving": "Wird aufgelöst",
-    "downloading": "Lädt",
-    "paused": "Pausiert",
-    "done": "Fertig",
-    "error": "Fehler",
-    "skipped": "Übersprungen",
+    "queued": "Queued",
+    "resolving": "Resolving",
+    "downloading": "Downloading",
+    "paused": "Paused",
+    "done": "Done",
+    "error": "Error",
+    "skipped": "Skipped",
 }
 
 STATUS_COLORS = {
@@ -39,11 +39,11 @@ STATUS_COLORS = {
 }
 
 FILTERS = [
-    ("all", "Alle Downloads"),
-    ("active", "Aktiv"),
-    ("queued", "Warteschlange"),
-    ("done", "Abgeschlossen"),
-    ("error", "Fehler"),
+    ("all", "All downloads"),
+    ("active", "Active"),
+    ("queued", "Queued"),
+    ("done", "Completed"),
+    ("error", "Failed"),
 ]
 
 
@@ -58,7 +58,7 @@ def human_size(n: float) -> str:
 
 
 class MainWindow(QMainWindow):
-    COLUMNS = ["Datei", "Gruppe", "Größe", "Fortschritt", "Tempo", "Status", "Host"]
+    COLUMNS = ["File", "Group", "Size", "Progress", "Speed", "Status", "Host"]
 
     def __init__(self, settings):
         super().__init__()
@@ -69,7 +69,7 @@ class MainWindow(QMainWindow):
         self._filter = ("all", None)
         self._closing = False
 
-        self.setWindowTitle(f"{APP_NAME} – Batch-Downloader")
+        self.setWindowTitle(f"{APP_NAME} – Batch downloader")
         self.resize(1180, 720)
         self.setMinimumSize(900, 520)
 
@@ -84,7 +84,7 @@ class MainWindow(QMainWindow):
         self._timer.start(700)
         self._tick()
 
-    # -- Aufbau -------------------------------------------------------------
+    # -- Layout -------------------------------------------------------------
     def _build_ui(self) -> None:
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -97,14 +97,14 @@ class MainWindow(QMainWindow):
         bar_layout.setContentsMargins(12, 8, 12, 8)
         bar_layout.setSpacing(6)
 
-        bar_layout.addWidget(self._tool_button("+  Links hinzufügen", self._add_links, primary=True))
+        bar_layout.addWidget(self._tool_button("+  Add links", self._add_links, primary=True))
         bar_layout.addSpacing(6)
         bar_layout.addWidget(self._tool_button("Start", self._start))
         bar_layout.addWidget(self._tool_button("Pause", self._pause))
-        bar_layout.addWidget(self._tool_button("Entfernen", self._remove))
-        bar_layout.addWidget(self._tool_button("Ordner öffnen", self._open_folder))
+        bar_layout.addWidget(self._tool_button("Remove", self._remove))
+        bar_layout.addWidget(self._tool_button("Open folder", self._open_folder))
         bar_layout.addStretch(1)
-        bar_layout.addWidget(self._tool_button("Einstellungen", self._settings))
+        bar_layout.addWidget(self._tool_button("Settings", self._settings))
         layout.addWidget(toolbar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         self.filters.setCurrentRow(0)
         side_layout.addWidget(self.filters, 1)
 
-        groups_header = QLabel("GRUPPEN / ORDNER")
+        groups_header = QLabel("GROUPS / FOLDERS")
         groups_header.setObjectName("sideHeader")
         side_layout.addWidget(groups_header)
 
@@ -163,11 +163,13 @@ class MainWindow(QMainWindow):
         self.speed_label = QLabel("0 B/s")
         self.speed_label.setMinimumWidth(110)
         self.speed_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.count_label = QLabel("0 Downloads")
+        self.count_label = QLabel("0 downloads")
+        self.log_label = QLabel("")
         self.solver_label = QLabel("")
         self.statusBar().addWidget(self.count_label)
-        self.statusBar().addWidget(self.solver_label, 1)
-        self.statusBar().addPermanentWidget(QLabel("Gesamt:"))
+        self.statusBar().addWidget(self.log_label, 1)
+        self.statusBar().addWidget(self.solver_label)
+        self.statusBar().addPermanentWidget(QLabel("Total:"))
         self.statusBar().addPermanentWidget(self.speed_label)
 
     def _tool_button(self, text: str, slot, primary: bool = False) -> QToolButton:
@@ -185,14 +187,14 @@ class MainWindow(QMainWindow):
         self.engine.job_updated.connect(self._on_job_updated)
         self.engine.job_removed.connect(self._on_job_removed)
         self.engine.solver_state.connect(self.solver_label.setText)
-        self.engine.log.connect(self.statusBar().showMessage)
+        self.engine.log.connect(self.log_label.setText)
 
         self.filters.currentRowChanged.connect(self._on_filter_changed)
         self.groups.currentRowChanged.connect(self._on_filter_changed)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemDoubleClicked.connect(lambda *_: self._open_folder())
 
-    # -- Tabelle ------------------------------------------------------------
+    # -- Table --------------------------------------------------------------
     def _rebuild_table(self) -> None:
         self.table.setRowCount(0)
         self._rows.clear()
@@ -271,7 +273,7 @@ class MainWindow(QMainWindow):
         self._rebuild_table()
         self._rebuild_sidebar()
 
-    # -- Filter / Sidebar ---------------------------------------------------
+    # -- Filter / sidebar ---------------------------------------------------
     def _matches(self, job: Job) -> bool:
         kind, value = self._filter
         if kind == "active":
@@ -345,7 +347,7 @@ class MainWindow(QMainWindow):
             if name in counts:
                 item.setText(f"{name}  ({counts[name]})")
 
-    # -- Aktionen -----------------------------------------------------------
+    # -- Actions ------------------------------------------------------------
     def _add_links(self) -> None:
         dialog = AddLinksDialog(self.settings, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -356,7 +358,7 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self.engine.add_batch(urls, base_dir, folder, skip)
         self.filters.setCurrentRow(0)
-        self.statusBar().showMessage(f"{len(urls)} Link(s) hinzugefügt", 5000)
+        self.statusBar().showMessage(f"{len(urls)} link(s) added", 5000)
 
     def _selected_ids(self) -> list[str]:
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
@@ -384,12 +386,12 @@ class MainWindow(QMainWindow):
         if not ids:
             return
         box = QMessageBox(self)
-        box.setWindowTitle("Entfernen")
-        box.setText(f"{len(ids)} Download(s) entfernen?")
-        box.setInformativeText("Teildateien können optional von der Festplatte gelöscht werden.")
-        keep = box.addButton("Nur aus Liste", QMessageBox.ButtonRole.AcceptRole)
-        delete = box.addButton("Mit Teildateien löschen", QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.setWindowTitle("Remove")
+        box.setText(f"Remove {len(ids)} download(s)?")
+        box.setInformativeText("Partial files can optionally be deleted from disk.")
+        keep = box.addButton("List only", QMessageBox.ButtonRole.AcceptRole)
+        delete = box.addButton("Delete partial files", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is keep:
             for job_id in ids:
@@ -416,13 +418,13 @@ class MainWindow(QMainWindow):
         if not ids:
             return
         menu = QMenu(self)
-        menu.addAction("Fortsetzen", lambda: [self.engine.resume(i) for i in ids])
-        menu.addAction("Pausieren", lambda: [self.engine.pause(i) for i in ids])
+        menu.addAction("Resume", lambda: [self.engine.resume(i) for i in ids])
+        menu.addAction("Pause", lambda: [self.engine.pause(i) for i in ids])
         menu.addSeparator()
-        menu.addAction("Im Ordner öffnen", self._open_folder)
-        menu.addAction("Link kopieren", self._copy_link)
+        menu.addAction("Open in folder", self._open_folder)
+        menu.addAction("Copy link", self._copy_link)
         menu.addSeparator()
-        menu.addAction("Aus Liste entfernen", lambda: [self.engine.remove(i) for i in ids])
+        menu.addAction("Remove from list", lambda: [self.engine.remove(i) for i in ids])
         menu.exec(self.table.viewport().mapToGlobal(position))
 
     def _copy_link(self) -> None:
@@ -434,18 +436,18 @@ class MainWindow(QMainWindow):
         job = self.engine.jobs.get(ids[0])
         if job is not None:
             QApplication.clipboard().setText(job.resolved_url or job.url)
-            self.statusBar().showMessage("Link kopiert", 3000)
+            self.statusBar().showMessage("Link copied", 3000)
 
-    # -- Statuszeile --------------------------------------------------------
+    # -- Status bar ---------------------------------------------------------
     def _tick(self) -> None:
         jobs = list(self.engine.jobs.values())
         active = [j for j in jobs if j.status in ("downloading", "resolving")]
         finished = [j for j in jobs if j.status in ("done", "skipped")]
         self.speed_label.setText(f"{human_size(self.engine.total_speed())}/s")
         self.count_label.setText(
-            f"{len(jobs)} Downloads · {len(active)} aktiv · {len(finished)} fertig")
+            f"{len(jobs)} downloads · {len(active)} active · {len(finished)} done")
 
-    # -- Beenden ------------------------------------------------------------
+    # -- Shutdown -----------------------------------------------------------
     def closeEvent(self, event) -> None:
         self._closing = True
         try:

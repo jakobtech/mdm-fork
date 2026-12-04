@@ -17,13 +17,13 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
     main.py || goto :error
 
 echo.
-echo Fertig: dist\MDM-Fork.exe
-echo Hinweis: Chrome oder Edge muss auf dem System installiert sein (fuer den Captcha-Loeser).
+echo Done: dist\MDM-Fork.exe
+echo Note: Chrome or Edge must be installed on the system (for the captcha solver).
 pause
 exit /b 0
 
 :error
 echo.
-echo Build fehlgeschlagen.
+echo Build failed.
 pause
 exit /b 1

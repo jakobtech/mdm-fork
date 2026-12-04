@@ -1,13 +1,12 @@
-"""Mehrverbindungs-Downloads (segmentiert).
+"""Multi-connection (segmented) downloads.
 
-Übernommen/angepasst aus SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
-Ohne Qt-Abhängigkeit, damit es headless testbar bleibt.
+Ported/adapted from SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
+Deliberately without Qt dependencies so it stays testable headless.
 
-Die Datei wird in Byte-Bereiche aufgeteilt, die parallel geladen und direkt an
-ihre Position geschrieben werden. Auf Windows wird die Datei vorher als sparse
-markiert, damit weit entfernte Offsets nicht alles davor mit Nullen füllen.
-Der Fortschritt liegt in ``<datei>.segments.json``, damit Pause und Neustart
-dort weitermachen, wo jeder Bereich aufgehört hat.
+The file is split into byte ranges that are fetched in parallel and written
+straight to their position. On Windows the file is marked sparse first, so far
+away offsets do not fill everything before them with zeros. Progress lives in
+``<file>.segments.json`` so pause and restart continue where each range stopped.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ MAX_WORKER_FAILURES = 5
 
 
 class RangeNotSupported(Exception):
-    """Der Server ignoriert Range-Requests, also nicht segmentierbar."""
+    """The server ignores range requests, so the file cannot be segmented."""
 
 
 def state_path(path: str) -> str:
@@ -38,7 +37,7 @@ def state_path(path: str) -> str:
 
 
 def probe(url: str, headers: dict | None = None, timeout: int = 30) -> tuple[int, bool]:
-    """(Gesamtgröße, akzeptiert Ranges) über einen 1-Byte-Range-Request."""
+    """(total size, accepts ranges) via a one-byte range request."""
     req = urllib.request.Request(url, headers={**(headers or {}), "Range": "bytes=0-0"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         status = getattr(r, "status", 200) or 200
@@ -105,10 +104,10 @@ class _Segment:
 
 
 class SegmentedDownload:
-    """``url`` nach ``path`` über bis zu ``connections`` parallele Ranges laden.
+    """Download ``url`` to ``path`` over up to ``connections`` parallel ranges.
 
-    ``run()`` blockiert, bis die Datei fertig ist (True) oder ``should_stop()``
-    wahr wird (False, Fortschritt gespeichert). Fehler werden geworfen.
+    ``run()`` blocks until the file is complete (True) or ``should_stop()``
+    becomes true (False, progress saved). Errors are raised.
     """
 
     def __init__(self, url: str, path: str, total: int, connections: int = 4,
@@ -128,7 +127,7 @@ class SegmentedDownload:
         self.active = 0
         self.errors: list[Exception] = []
 
-    # -- Zustand ------------------------------------------------------------
+    # -- State --------------------------------------------------------------
     def _load_state(self) -> None:
         size = os.path.getsize(self.path) if os.path.exists(self.path) else 0
         try:
@@ -157,7 +156,7 @@ class SegmentedDownload:
         with self.lock:
             return sum(s.pos - s.start for s in self.segments)
 
-    # -- Planung ------------------------------------------------------------
+    # -- Planning -----------------------------------------------------------
     def _split(self, seg: _Segment):
         if seg.remaining < 2 * MIN_SEGMENT:
             return None
@@ -188,7 +187,7 @@ class SegmentedDownload:
             status = getattr(r, "status", 200) or 200
             m = re.match(r"bytes (\d+)-", r.headers.get("Content-Range") or "")
             if status != 206 or not m or int(m.group(1)) != seg.pos:
-                raise RangeNotSupported(f"Server antwortete mit {status} auf einen Range-Request")
+                raise RangeNotSupported(f"Server answered a range request with {status}")
             while not self.stop.is_set():
                 with self.lock:
                     want = min(CHUNK, seg.remaining)
@@ -197,7 +196,7 @@ class SegmentedDownload:
                 data = r.read(want)
                 if not data:
                     if seg.remaining > 0:
-                        raise ConnectionError("Verbindung wurde vor dem Bereichsende geschlossen")
+                        raise ConnectionError("Connection closed before the end of the range")
                     return
                 self.throttle.consume(len(data), self.stop)
                 with self.lock:
@@ -287,7 +286,7 @@ class SegmentedDownload:
             self._save_state()
             if self.should_stop():
                 return False
-            raise self.errors[-1] if self.errors else ConnectionError("Download unerwartet beendet")
+            raise self.errors[-1] if self.errors else ConnectionError("Download ended unexpectedly")
         return self._finish()
 
     def _finish(self) -> bool:
@@ -296,5 +295,5 @@ class SegmentedDownload:
         except OSError:
             pass
         if os.path.getsize(self.path) != self.total:
-            raise IOError(f"Datei ist {os.path.getsize(self.path)} Bytes groß, erwartet {self.total}")
+            raise IOError(f"File is {os.path.getsize(self.path)} bytes, expected {self.total}")
         return True

@@ -1,1 +1,1 @@
-"""Qt-Oberfläche des MDM-Fork."""
+"""Qt user interface of MDM Fork."""

@@ -1,20 +1,20 @@
-"""End-to-End-Test des Captcha-Solvers – ohne echten Hoster.
+"""End-to-end test of the captcha solver – without a real hoster.
 
-Phase 1: Ein echter Chrome löst die drei Solver-Pfade durch:
-         fuckingfast (Turnstile-Token + POST /f/<id>/go), datanodes
-         (Button-Klick + JSON-URL) und bzzhr (htmx-Knopf + HX-Redirect).
-Phase 2: Die ganze Kette der App: Batch anlegen -> Engine löst den Link über
-         den Solver -> Download (mit den Cookies des Browsers) landet im
-         automatisch angelegten Unterordner.
+Phase 1: A real Chrome walks through all three solver paths:
+         fuckingfast (Turnstile token + POST /f/<id>/go), datanodes
+         (button click + JSON url) and bzzhr (htmx button + HX-Redirect).
+Phase 2: The full app pipeline: create a batch -> the engine resolves the link
+         through the solver -> the download (with the browser cookies) lands in
+         the automatically created subfolder.
 
-Die Hoster-Namen werden per ``--host-resolver-rules`` auf einen lokalen
-HTTPS-Server umgebogen, es wird also kein fremder Server kontaktiert.
-Die Datei selbst kommt von einem lokalen HTTP-Server (wie ein CDN).
+The hoster names are redirected to a local HTTPS server with
+``--host-resolver-rules``, so no foreign server is contacted.
+The file itself comes from a local HTTP server (like a CDN).
 
-Voraussetzungen: Chrome/Chromium, openssl und PyQt6. Ohne Display läuft
-Chrome headless (dann ist nur das Einblenden des Solver-Fensters ungetestet).
+Requirements: Chrome/Chromium, openssl and PyQt6. Without a display Chrome
+runs headless (then only showing the solver window is untested).
 
-Aufruf: python tests/test_solver_integration.py
+Run: python tests/test_solver_integration.py
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ BZZ_PAGE = """<!doctype html><html><head><title>BZZHR</title></head><body>
 <a class="download-btn" hx-get="/bzz/download?t=1">Download File</a>
 </body></html>"""
 
-# Turnstile-Widget, aber nie ein Token: der Solver muss sauber abbrechen.
+# Turnstile widget, but never a token: the solver has to abort cleanly.
 BROKEN_PAGE = """<!doctype html><html><head><title>FuckingFast</title></head><body>
 <div class="cf-turnstile"></div>
 </body></html>"""
@@ -59,7 +59,7 @@ BROKEN_PAGE = """<!doctype html><html><head><title>FuckingFast</title></head><bo
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    # Werden in main() gesetzt, sobald der Datei-Server seinen Port kennt.
+    # Set in main() once the file server knows its port.
     directs: dict[str, str] = {}
     file_requests: list[tuple[str, str]] = []
 
@@ -80,7 +80,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _serve_file(self) -> None:
         self.file_requests.append((self.path, self.headers.get("Cookie") or ""))
         if COOKIE not in (self.headers.get("Cookie") or ""):
-            # Wie ein CDN: ohne die Cookies des gelösten Browsers kein Download.
+            # Like a CDN: no download without the cookies of the solved browser.
             self._send(403, b"cookie required", content_type="text/plain")
             return
         rng = self.headers.get("Range")
@@ -150,7 +150,7 @@ def _make_cert(tmp: str) -> tuple[str, str]:
 
 
 def _engine_phase(tmp: str, expected_url: str) -> str:
-    """Batch -> Solver -> Download in den automatisch angelegten Ordner."""
+    """Batch -> solver -> download into the automatically created folder."""
     from PyQt6.QtCore import QCoreApplication
 
     from mdmfork.engine import DownloadManager
@@ -171,12 +171,12 @@ def _engine_phase(tmp: str, expected_url: str) -> str:
     try:
         assert job.status == "done", f"Status {job.status}: {job.error or job.detail}"
         path = os.path.join(target, "Fake", "Fake.part01.rar")
-        assert os.path.isfile(path), f"{path} fehlt"
+        assert os.path.isfile(path), f"{path} is missing"
         with open(path, "rb") as handle:
-            assert handle.read() == PAYLOAD, "heruntergeladene Datei weicht ab"
+            assert handle.read() == PAYLOAD, "downloaded file differs"
         assert job.resolved_url == expected_url, job.resolved_url
         assert job.size == len(PAYLOAD), job.size
-        return f"{job.size // (1024 * 1024)} MB nach Fake/Fake.part01.rar"
+        return f"{job.size // (1024 * 1024)} MB into Fake/Fake.part01.rar"
     finally:
         manager.shutdown()
 
@@ -186,21 +186,21 @@ def main() -> int:
     from mdmfork.solver import TurnstileSolver, find_browsers
 
     if solver_module.nodriver is None:
-        print("ÜBERSPRUNGEN: nodriver ist nicht installiert")
+        print("SKIPPED: nodriver is not installed")
         return 0
     if not find_browsers():
-        print("ÜBERSPRUNGEN: kein Chrome/Chromium gefunden")
+        print("SKIPPED: no Chrome/Chromium found")
         return 0
     try:
         subprocess.run(["openssl", "version"], check=True, capture_output=True)
     except Exception:
-        print("ÜBERSPRUNGEN: openssl fehlt (für das lokale Testzertifikat)")
+        print("SKIPPED: openssl is missing (needed for the local test certificate)")
         return 0
 
     tmp = tempfile.mkdtemp(prefix="mdm-solver-test-")
     cert, key = _make_cert(tmp)
 
-    # Datei-Server (HTTP, wie ein CDN) – der Downloader prüft kein Zertifikat.
+    # File server (HTTP, like a CDN) – the downloader does not verify certificates.
     file_server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     file_port = file_server.server_address[1]
     threading.Thread(target=file_server.serve_forever, daemon=True).start()
@@ -211,20 +211,20 @@ def main() -> int:
         "bzz": f"{base}/files/BZZ.rar",
     }
 
-    # Hoster-Seiten (HTTPS) – die Namen werden in Chrome hierher umgebogen.
+    # Hoster pages (HTTPS) – Chrome is told to resolve the names here.
     web_server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     web_server.socket = context.wrap_socket(web_server.socket, server_side=True)
     web_port = web_server.server_address[1]
     threading.Thread(target=web_server.serve_forever, daemon=True).start()
-    print(f"Fake-Hoster: HTTPS 127.0.0.1:{web_port}, Dateien HTTP 127.0.0.1:{file_port}")
+    print(f"Fake hosters: HTTPS 127.0.0.1:{web_port}, files HTTP 127.0.0.1:{file_port}")
 
     original_start = solver_module.nodriver.start
     rules = ", ".join(f"MAP {host} 127.0.0.1:{web_port}" for host in HOSTS)
     headless = not any(os.environ.get(v) for v in ("DISPLAY", "WAYLAND_DISPLAY"))
     if headless:
-        print("Hinweis: kein Display – Chrome läuft headless (Fenster-Einblendung ungetestet)")
+        print("Note: no display – Chrome runs headless (showing the solver window is untested)")
 
     def start_with_local_hosts(*args, **kwargs):
         kwargs["browser_args"] = list(kwargs.get("browser_args") or []) + [
@@ -252,8 +252,8 @@ def main() -> int:
                 try:
                     result = solver.get_direct_link(link, timeout=8)
                     direct = result.get("direct_url")
-                    assert direct == expected, f"direct_url={direct!r}, erwartet {expected!r}"
-                    assert result.get("user_agent"), "kein User-Agent gelesen"
+                    assert direct == expected, f"direct_url={direct!r}, expected {expected!r}"
+                    assert result.get("user_agent"), "no user agent read"
                     if name == "fuckingfast":
                         cookies = result.get("cookies") or {}
                         assert "cf_clearance" in cookies, f"Cookies: {list(cookies)}"
@@ -261,8 +261,8 @@ def main() -> int:
                 except Exception as e:
                     failures += 1
                     print(f"  FAIL {name}: {type(e).__name__}: {e}")
-            # Fehlerpfad: kein Token -> Abbruch, und danach muss der Solver
-            # wieder funktionieren (kein kaputter Browser bleibt zurück).
+            # Error path: no token -> abort, and afterwards the solver has to
+            # work again (no broken browser is left behind).
             try:
                 original_user_time = TurnstileSolver.USER_SOLVE_TIME
                 TurnstileSolver.USER_SOLVE_TIME = 0
@@ -270,28 +270,28 @@ def main() -> int:
                     started = time.monotonic()
                     try:
                         solver.get_direct_link("https://fuckingfast.co/broken#X.rar", timeout=1)
-                        raise AssertionError("Solver hätte ohne Token abbrechen müssen")
+                        raise AssertionError("solver should have aborted without a token")
                     except RuntimeError as e:
                         assert "Turnstile" in str(e), str(e)
-                    print(f"  OK   Fehlerpfad: ohne Token sauber abgebrochen "
+                    print(f"  OK   error path: aborted cleanly without a token "
                           f"({time.monotonic() - started:.1f}s)")
                 finally:
                     TurnstileSolver.USER_SOLVE_TIME = original_user_time
                 again = solver.get_direct_link("https://fuckingfast.co/abc123#Fake.part01.rar", timeout=8)
                 assert again["direct_url"] == _Handler.directs["ff"], again.get("direct_url")
-                print("  OK   Erholung nach Fehler: nächster Link wieder gelöst")
+                print("  OK   recovery after error: next link resolved again")
             except Exception as e:
                 failures += 1
-                print(f"  FAIL Fehlerpfad/Erholung: {type(e).__name__}: {e}")
+                print(f"  FAIL error path/recovery: {type(e).__name__}: {e}")
         finally:
             solver.stop()
 
         try:
             detail = _engine_phase(tmp, _Handler.directs["ff"])
-            print(f"  OK   App-Kette (Batch -> Solver -> Download): {detail}")
+            print(f"  OK   app pipeline (batch -> solver -> download): {detail}")
         except Exception as e:
             failures += 1
-            print(f"  FAIL App-Kette: {type(e).__name__}: {e}")
+            print(f"  FAIL app pipeline: {type(e).__name__}: {e}")
     finally:
         solver_module.nodriver.start = original_start
         web_server.shutdown()
@@ -300,11 +300,11 @@ def main() -> int:
     cookies_seen = [cookie for _, cookie in _Handler.file_requests if COOKIE in cookie]
     print()
     if cookies_seen:
-        print(f"Datei-Anfragen mit Browser-Cookies: {len(cookies_seen)}")
+        print(f"File requests with browser cookies: {len(cookies_seen)}")
     if failures:
-        print(f"{failures} Prüfung(en) fehlgeschlagen")
+        print(f"{failures} check(s) failed")
         return 1
-    print("Solver-End-to-End OK (3/3 Solver-Pfade + App-Kette, echter Chrome)")
+    print("Solver end-to-end OK (3/3 solver paths + app pipeline, real Chrome)")
     return 0
 
 

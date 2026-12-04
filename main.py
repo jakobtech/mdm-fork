@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Startpunkt des MDM-Fork (Batch-Downloader mit Captcha-Löser)."""
+"""Entry point of MDM Fork (batch downloader with a captcha solver)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from mdmfork.ui.theme import STYLESHEET
 
 
 def _report_startup_error(error: BaseException) -> None:
-    """Startfehler sichtbar machen – die EXE läuft ohne Konsole."""
+    """Make startup errors visible – the EXE runs without a console."""
     import traceback
 
     from mdmfork.store import config_dir
@@ -31,8 +31,8 @@ def _report_startup_error(error: BaseException) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
         QMessageBox.critical(
-            None, f"{APP_NAME} konnte nicht starten",
-            details[-1500:] + (f"\n\nProtokoll: {log_path}" if log_path else ""))
+            None, f"{APP_NAME} could not start",
+            details[-1500:] + (f"\n\nLog: {log_path}" if log_path else ""))
     except Exception:
         print(details, file=sys.stderr)
 
@@ -50,7 +50,7 @@ def main() -> int:
 
     try:
         window = MainWindow(Settings.load())
-    except Exception as error:  # noqa: BLE001 - Startfehler der EXE sichtbar machen
+    except Exception as error:  # noqa: BLE001 - make EXE startup errors visible
         _report_startup_error(error)
         return 1
     window.show()

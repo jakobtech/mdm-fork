@@ -1,4 +1,4 @@
 PyQt6>=6.6
-# pre-1.0: kleinere Versionssprünge können den Solver brechen (wie bei SilverSpoon)
+# pre-1.0: minor version bumps can break the solver (same as in SilverSpoon)
 nodriver>=0.50,<0.51
 curl_cffi>=0.7,<1.0

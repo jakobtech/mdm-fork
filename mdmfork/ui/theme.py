@@ -1,13 +1,13 @@
-"""Dunkles Theme im Stil von Mister Download Manager."""
+"""Dark theme in the style of Mister Download Manager."""
 
 from __future__ import annotations
 
 import os
 import tempfile
 
-# Qt zeichnet die Pfeile von QSpinBox nicht mehr, sobald das Widget per QSS
-# gestylt ist. Deshalb zwei winzige SVG-Pfeile, die beim Start daneben gelegt
-# werden (kein Extra-Asset im Build nötig).
+# Qt no longer draws the QSpinBox arrows once the widget is styled via QSS.
+# So two tiny SVG arrows are written next to it at startup (no extra asset
+# needed in the build).
 _ICON_DIR = os.path.join(tempfile.gettempdir(), "mdm-fork-ui")
 
 

@@ -1,6 +1,6 @@
-"""Smoke-Test der Oberfläche ohne Bildschirm.
+"""Smoke test of the user interface without a screen.
 
-Ausführen: QT_QPA_PLATFORM=offscreen python tests/test_ui_smoke.py
+Run: QT_QPA_PLATFORM=offscreen python tests/test_ui_smoke.py
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def main() -> int:
     assert len(urls) == 2 and folder == "Spiel"
 
     window.close()
-    print("UI-Smoke-Test OK")
+    print("UI smoke test OK")
     return 0
 
 

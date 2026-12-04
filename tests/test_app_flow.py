@@ -1,7 +1,7 @@
-"""App-Tests: Dialog -> Batch -> Download -> Pause/Resume -> Persistenz.
+"""App tests: dialog -> batch -> download -> pause/resume -> persistence.
 
-Läuft ohne Bildschirm (Qt offscreen) gegen einen lokalen HTTP-Server.
-Aufruf: python tests/test_app_flow.py
+Runs without a screen (Qt offscreen) against a local HTTP server.
+Run: python tests/test_app_flow.py
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         payload = FILES.get(self.path)
         if payload is None:
-            body = b"nicht da"
+            body = b"missing"
             self.send_response(404)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -119,20 +119,20 @@ def test_dialog_batch_download_and_filters(app, base):
             path = os.path.join(target, "Alpha", os.path.basename(name))
             assert os.path.isfile(path), path
             with open(path, "rb") as handle:
-                assert handle.read() == payload, f"Inhalt {name} weicht ab"
+                assert handle.read() == payload, f"content of {name} differs"
 
         rows = {window.table.item(r, 0).text(): window.table.item(r, 5).text() for r in range(3)}
-        assert all(status == "Fertig" for status in rows.values()), rows
+        assert all(status == "Done" for status in rows.values()), rows
         assert window.table.item(0, 2).text().endswith("MB"), window.table.item(0, 2).text()
 
-        # Filter: "Abgeschlossen" zeigt alle, "Aktiv" keine.
+        # Filters: "Completed" shows everything, "Active" shows nothing.
         window.filters.setCurrentRow(3)
         app.processEvents()
         assert all(not window.table.isRowHidden(r) for r in range(3))
         window.filters.setCurrentRow(1)
         app.processEvents()
         assert all(window.table.isRowHidden(r) for r in range(3))
-        # Gruppen-Filter
+        # Group filter
         window.groups.setCurrentRow(0)
         app.processEvents()
         assert all(not window.table.isRowHidden(r) for r in range(3))
@@ -157,7 +157,7 @@ def test_pause_resume_remove(app, base):
         window._start()
         assert _wait(app, lambda: window.engine.jobs[job_id].status == "done"), \
             window.engine.jobs[job_id].status
-        assert window.table.item(0, 5).text() == "Fertig"
+        assert window.table.item(0, 5).text() == "Done"
 
         window.engine.remove(job_id)
         app.processEvents()
@@ -173,15 +173,15 @@ def test_error_status(app, base):
     settings = Settings(download_dir=os.path.join(home, "Downloads"))
     window = MainWindow(settings)
     try:
-        window.engine.add_batch([base + "/dl/Fehlt.part01.rar"], settings.download_dir, "Fehler", False)
+        window.engine.add_batch([base + "/dl/Missing.part01.rar"], settings.download_dir, "Errors", False)
         job_id = window.engine.order[0]
         window.engine.start_all()
         assert _wait(app, lambda: window.engine.jobs[job_id].status in ("error", "done")), \
             window.engine.jobs[job_id].status
         job = window.engine.jobs[job_id]
         assert job.status == "error", job.status
-        assert job.error, "keine Fehlermeldung"
-        assert window.table.item(0, 5).text() == "Fehler"
+        assert job.error, "no error message"
+        assert window.table.item(0, 5).text() == "Error"
         assert job.error in window.table.item(0, 5).toolTip()
     finally:
         window.close()
@@ -203,7 +203,7 @@ def test_settings_and_queue_persistence(app, base):
 
     manager = DownloadManager(reloaded)
     manager.add_batch([base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],
-                      reloaded.download_dir, "Wieder", False)
+                      reloaded.download_dir, "Restored", False)
     save_queue(manager.snapshot())
     manager.shutdown()
 
@@ -211,7 +211,7 @@ def test_settings_and_queue_persistence(app, base):
     window = MainWindow(Settings.load())
     try:
         assert window.table.rowCount() == 2, window.table.rowCount()
-        assert window.table.item(0, 1).text() == "Wieder"
+        assert window.table.item(0, 1).text() == "Restored"
         assert window.engine.jobs[window.engine.order[0]].status == "queued"
     finally:
         window.close()
@@ -225,13 +225,13 @@ def test_many_links_and_bad_names(app, base):
     try:
         urls = [base + "/dl/Teil.part01.rar"] * 3
         urls += [base + "/dl/Big:Game?*.part01.rar", base + "/dl/Big:Game?*.part02.rar"]
-        window.engine.add_batch(urls, settings.download_dir, "Viele", False)
+        window.engine.add_batch(urls, settings.download_dir, "Many", False)
         app.processEvents()
         names = [window.table.item(r, 0).text() for r in range(window.table.rowCount())]
         assert len(names) == 5, names
         assert len(set(names)) == 5, names
         assert all("?" not in n and ":" not in n and "*" not in n for n in names), names
-        # Duplikate bekommen einen Zähler vor der Endung, Teile bleiben lesbar.
+        # Duplicates get a counter before the extension, parts stay readable.
         assert names[0] == "Teil.part01.rar" and names[1] == "Teil.part01 (2).rar", names[:2]
         assert names[2] == "Teil.part01 (3).rar", names[:3]
     finally:
@@ -243,7 +243,7 @@ def test_folder_collision(app):
     home = _fresh_home()
     target = os.path.join(home, "Downloads")
     os.makedirs(os.path.join(target, "Spiel"))
-    with open(os.path.join(target, "Spiel", "vorhanden.bin"), "wb") as handle:
+    with open(os.path.join(target, "Spiel", "existing.bin"), "wb") as handle:
         handle.write(b"x")
     settings = Settings(download_dir=target)
     dialog = AddLinksDialog(settings)
@@ -263,11 +263,11 @@ def main() -> int:
 
     tests = [
         ("Dialog -> Batch -> Download -> Filter", lambda: test_dialog_batch_download_and_filters(app, base)),
-        ("Pause/Resume/Entfernen", lambda: test_pause_resume_remove(app, base)),
-        ("Fehlerstatus", lambda: test_error_status(app, base)),
-        ("Einstellungen + Warteschlange", lambda: test_settings_and_queue_persistence(app, base)),
-        ("Viele Links + Dateinamen", lambda: test_many_links_and_bad_names(app, base)),
-        ("Ordner-Kollision", lambda: test_folder_collision(app)),
+        ("Pause/Resume/Remove", lambda: test_pause_resume_remove(app, base)),
+        ("Error status", lambda: test_error_status(app, base)),
+        ("Settings + queue", lambda: test_settings_and_queue_persistence(app, base)),
+        ("Many links + filenames", lambda: test_many_links_and_bad_names(app, base)),
+        ("Folder collision", lambda: test_folder_collision(app)),
     ]
     failed = 0
     for name, test in tests:
@@ -278,7 +278,7 @@ def main() -> int:
             failed += 1
             print(f"  FAIL {name}: {type(e).__name__}: {e}")
     server.shutdown()
-    print(f"\n{len(tests) - failed}/{len(tests)} App-Tests bestanden")
+    print(f"\n{len(tests) - failed}/{len(tests)} app tests passed")
     return 1 if failed else 0
 
 

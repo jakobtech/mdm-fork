@@ -1,12 +1,12 @@
-"""Batch-Import: viele Links auf einmal und automatischer Ziel-Unterordner.
+"""Batch import: many links at once and an automatic target subfolder.
 
-Der Ordnername wird aus den Dateinamen der Links abgeleitet: Archiv-Teile
-(``.part01.rar``, ``.r00``, ``.001``) werden entfernt, danach zählt der
-gemeinsame Namensanfang. Beispiel::
+The folder name is derived from the file names of the links: archive parts
+(``.part01.rar``, ``.r00``, ``.001``) are stripped and then the common name
+prefix is used. Example::
 
     Game.part01.rar, Game.part02.rar, Game.part03.rar  ->  "Game"
 
-Passt nichts zusammen, wird ein Datumsordner erzeugt.
+If nothing matches, a dated folder is created.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from . import providers
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
-# Teile-Suffixe von Archiven: part01, part1, r00, z01, 001, (1), [1], cd1.
+# Archive part suffixes: part01, part1, r00, z01, 001, (1), [1], cd1.
 _PART_SUFFIXES = (
     re.compile(r"(?i)[._\- ]part[._\- ]?\d{1,3}$"),
     re.compile(r"(?i)[._\- ]r\d{2,3}$"),
@@ -32,7 +32,7 @@ _PART_SUFFIXES = (
 
 
 def parse_links(text: str) -> list[str]:
-    """Links aus eingefügtem Text: eine Zeile oder mehrere, Duplikate raus."""
+    """Links from pasted text: one or more lines, duplicates removed."""
     found: list[str] = []
     seen: set[str] = set()
     for line in (text or "").splitlines():
@@ -81,7 +81,7 @@ def _common_prefix(names: list[str]) -> str:
 
 
 def group_name_for(links: list[str]) -> str:
-    """Ordnername für eine Batch von Links."""
+    """Folder name for a batch of links."""
     names = [providers.filename_from_link(u) for u in links]
     stems = [_stem(n) for n in names]
     stems = [s for s in stems if s]
@@ -98,7 +98,7 @@ def group_name_for(links: list[str]) -> str:
 
 
 def unique_folder(base_dir: str, name: str) -> str:
-    """Freien Ordnernamen finden: "Game", "Game (2)", "Game (3)", ..."""
+    """Find a free folder name: "Game", "Game (2)", "Game (3)", ..."""
     candidate = sanitize(name) or time.strftime("Downloads %Y-%m-%d")
     path = os.path.join(base_dir, candidate)
     n = 2
@@ -110,11 +110,11 @@ def unique_folder(base_dir: str, name: str) -> str:
 
 
 def describe(links: list[str]) -> str:
-    """Kurze Zusammenfassung der erkannten Hosts für den Dialog."""
+    """Short summary of the detected hosts for the dialog."""
     if not links:
-        return "Noch keine Links"
+        return "No links yet"
     counts: dict[str, int] = {}
     for link in links:
-        counts[providers.host_of(link) or "unbekannt"] = counts.get(providers.host_of(link) or "unbekannt", 0) + 1
+        counts[providers.host_of(link) or "unknown"] = counts.get(providers.host_of(link) or "unknown", 0) + 1
     parts = ", ".join(f"{host} ({n}×)" for host, n in sorted(counts.items(), key=lambda kv: -kv[1])[:4])
-    return f"{len(links)} Link(s): {parts}"
+    return f"{len(links)} link(s): {parts}"

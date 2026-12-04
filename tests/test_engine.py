@@ -1,8 +1,8 @@
-"""Warteschlange/Gruppen-Ordner testen, ohne echte Qt-Bibliotheken.
+"""Test the queue and group folders without the real Qt libraries.
 
-Ersetzt PyQt6.QtCore durch einen winzigen Stub (QObject + Signal-Descriptor),
-damit die Engine in dieser Umgebung ohne Display laufen kann.
-Ausführen: python tests/test_engine.py
+PyQt6.QtCore is replaced by a tiny stub (QObject + signal descriptor) so the
+engine can run in this environment without a display.
+Run: python tests/test_engine.py
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-# -- Qt-Stub ----------------------------------------------------------------
+# -- Qt stub ----------------------------------------------------------------
 class _BoundSignal:
     def __init__(self):
         self.slots = []
@@ -74,7 +74,7 @@ from mdmfork.engine import DownloadManager  # noqa: E402
 from mdmfork.store import Settings  # noqa: E402
 
 
-# -- Testserver -------------------------------------------------------------
+# -- Test server ------------------------------------------------------------
 FILES = {
     "/Game.part01.bin": os.urandom(3 * 1024 * 1024),
     "/Game.part02.bin": os.urandom(2 * 1024 * 1024),
@@ -132,7 +132,7 @@ def test_batch_folder_download():
             manager.add_batch(urls, tmp, "MeinSpiel", skip_existing=False)
 
             folder = os.path.join(tmp, "MeinSpiel")
-            assert os.path.isdir(folder), "Unterordner wurde nicht erstellt"
+            assert os.path.isdir(folder), "subfolder was not created"
             assert len(manager.order) == 3
             assert {manager.jobs[i].filename for i in manager.order} == {
                 "Game.part01.bin", "Game.part02.bin", "Game.part03.bin"}
@@ -149,12 +149,12 @@ def test_batch_folder_download():
                 path = os.path.join(folder, os.path.basename(name))
                 assert os.path.isfile(path), path
                 with open(path, "rb") as handle:
-                    assert handle.read() == payload, f"Inhalt von {name} weicht ab"
+                    assert handle.read() == payload, f"content of {name} differs"
 
             assert all(manager.jobs[i].progress == 100.0 for i in manager.order)
             assert manager.total_speed() == 0
 
-            # Snapshot für die Wiederherstellung enthält die Gruppe.
+            # The snapshot for restoring the queue contains the group.
             entries = manager.snapshot()
             assert len(entries) == 3 and entries[0]["group"] == "MeinSpiel"
             manager.shutdown()
@@ -166,18 +166,18 @@ def test_queue_pause_resume_remove():
     with tempfile.TemporaryDirectory() as tmp:
         settings = Settings(download_dir=tmp, max_parallel=1)
         manager = DownloadManager(settings)
-        manager.add_batch(["https://example.invalid/a#Teil.part01.rar"], tmp, "Gruppe", False)
+        manager.add_batch(["https://example.invalid/a#Teil.part01.rar"], tmp, "Group", False)
         job_id = manager.order[0]
 
         manager.pause(job_id)
         assert manager.jobs[job_id].status == "paused"
         manager.resume(job_id)
-        # resume startet je nach Zeitplanung sofort oder stellt in die Warteschlange.
+        # resume either starts right away or puts the job back into the queue.
         assert manager.jobs[job_id].status in ("queued", "resolving", "downloading", "error")
         job = manager.jobs[job_id]
         _wait_until(lambda: manager.jobs[job_id].status in ("error", "paused", "done"))
 
-        # Teildatei anlegen und mit "löschen" entfernen.
+        # Create a partial file and remove the job including its files.
         with open(job.dest, "wb") as handle:
             handle.write(b"x" * 1024)
         manager.remove(job_id, delete_files=True)
@@ -190,7 +190,7 @@ def test_skip_existing():
     with tempfile.TemporaryDirectory() as tmp:
         settings = Settings(download_dir=tmp)
         manager = DownloadManager(settings)
-        manager.add_batch(["https://example.invalid/b#Fertig.part01.rar"], tmp, "Gruppe", True)
+        manager.add_batch(["https://example.invalid/b#Existing.part01.rar"], tmp, "Group", True)
         job = manager.jobs[manager.order[0]]
         os.makedirs(job.folder, exist_ok=True)
         with open(job.dest, "wb") as handle:
@@ -211,7 +211,7 @@ def main() -> int:
         except Exception as e:
             failed += 1
             print(f" FAIL {test.__name__}: {type(e).__name__}: {e}")
-    print(f"\n{len(tests) - failed}/{len(tests)} Tests bestanden")
+    print(f"\n{len(tests) - failed}/{len(tests)} tests passed")
     return 1 if failed else 0
 
 

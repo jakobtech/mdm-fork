@@ -1,6 +1,6 @@
-"""Headless-Tests für Batch-Namen, Host-Erkennung und Downloader.
+"""Headless tests for batch folder names, host detection and the downloader.
 
-Ausführen: python tests/test_core.py
+Run: python tests/test_core.py
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from mdmfork.segmented import SegmentedDownload, probe
 from mdmfork.single import download_single
 
 
-# -- Batch / Ordnernamen ----------------------------------------------------
+# -- Batch / folder names ---------------------------------------------------
 def test_group_names():
     urls = [
         "https://fuckingfast.co/a#MeinSpiel.part01.rar",
@@ -42,7 +42,7 @@ def test_group_names():
 
 
 def test_parse_links():
-    text = "fuckingfast.co/a#x.rar\nhttps://b.test/f.zip, https://b.test/f.zip\n# Kommentar\n\n"
+    text = "fuckingfast.co/a#x.rar\nhttps://b.test/f.zip, https://b.test/f.zip\n# comment\n\n"
     links = batch.parse_links(text)
     assert links == ["https://fuckingfast.co/a#x.rar", "https://b.test/f.zip"], links
 
@@ -98,7 +98,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
-            pass  # Test bricht bewusst mitten im Download ab
+            pass  # the test deliberately aborts in the middle of a download
 
     def log_message(self, *args):
         pass
@@ -123,7 +123,7 @@ def test_segmented_download_and_resume():
             assert hashlib.sha256(open(path, "rb").read()).digest() == hashlib.sha256(PAYLOAD).digest()
             assert not os.path.exists(path + ".segments.json")
 
-        # Abbrechen nach kurzer Zeit, dann fortsetzen.
+        # Abort after a short while, then resume.
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "file.bin")
             deadline = time.monotonic() + 1.2
@@ -154,7 +154,7 @@ def test_single_download():
             assert sizes and sizes[0] == len(PAYLOAD), sizes
             assert hashlib.sha256(open(path, "rb").read()).digest() == hashlib.sha256(PAYLOAD).digest()
 
-            # Fortsetzen: halbe Datei vorhanden, Server kann Range.
+            # Resume: half of the file is already there, the server supports ranges.
             path2 = os.path.join(tmp, "resume.bin")
             with open(path2, "wb") as f:
                 f.write(PAYLOAD[:5 * 1024 * 1024])
@@ -175,7 +175,7 @@ def main() -> int:
         except Exception as e:
             failed += 1
             print(f" FAIL {test.__name__}: {type(e).__name__}: {e}")
-    print(f"\n{len(tests) - failed}/{len(tests)} Tests bestanden")
+    print(f"\n{len(tests) - failed}/{len(tests)} tests passed")
     return 1 if failed else 0
 
 

@@ -1,4 +1,4 @@
-"""Warteschlange, Zeitplanung und Gruppen-Ordner."""
+"""Queue, scheduling and group folders."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ class DownloadManager(QObject):
         self._solver: TurnstileSolver | None = None
         self._wake.connect(self._schedule, Qt.ConnectionType.QueuedConnection)
 
-    # -- Hinzufügen ---------------------------------------------------------
+    # -- Adding -------------------------------------------------------------
     def add_batch(self, urls: list[str], base_dir: str, folder_name: str,
                   skip_existing: bool = False) -> list[str]:
         path = os.path.join(base_dir, folder_name) if folder_name else base_dir
@@ -113,7 +113,7 @@ class DownloadManager(QObject):
                 self.order.append(job.id)
             ids.append(job.id)
             self.job_added.emit(job.id)
-        self.log.emit(f"{len(ids)} Link(s) → {path}")
+        self.log.emit(f"{len(ids)} link(s) → {path}")
         self._wake.emit()
         return ids
 
@@ -145,7 +145,7 @@ class DownloadManager(QObject):
         with self._lock:
             return [self.jobs[i].as_dict() for i in self.order]
 
-    # -- Zeitplanung --------------------------------------------------------
+    # -- Scheduling ---------------------------------------------------------
     def _schedule(self) -> None:
         if self._paused_all:
             return
@@ -176,7 +176,7 @@ class DownloadManager(QObject):
             if (job.skip_existing and os.path.exists(job.dest)
                     and os.path.getsize(job.dest) > 0 and not partial):
                 job.status = "skipped"
-                job.detail = "Datei existiert bereits"
+                job.detail = "File already exists"
                 return
             url, headers = self._resolve(job)
             job.resolved_url = url
@@ -192,7 +192,7 @@ class DownloadManager(QObject):
                 total, ranges = probe(url, headers or None)
             except Exception as e:
                 total, ranges = 0, False
-                self.log.emit(f"{job.filename}: Größe nicht ermittelbar ({e}) – Einzelverbindung")
+                self.log.emit(f"{job.filename}: could not determine size ({e}) – single connection")
             if total:
                 job.size = total
             if job.stop.is_set():
@@ -219,7 +219,7 @@ class DownloadManager(QObject):
             if ok:
                 job.status = "done"
                 job.downloaded = job.size or (os.path.getsize(job.dest) if os.path.exists(job.dest) else 0)
-                self.log.emit(f"Fertig: {job.filename}")
+                self.log.emit(f"Done: {job.filename}")
             else:
                 job.status = "paused"
         except Exception as e:
@@ -229,7 +229,7 @@ class DownloadManager(QObject):
                 job.status = "error"
                 job.error = str(e)
                 job.detail = str(e)
-                self.log.emit(f"Fehler bei {job.filename}: {e}")
+                self.log.emit(f"Error on {job.filename}: {e}")
         finally:
             job.speed = 0.0
             job._samples = []
@@ -277,10 +277,10 @@ class DownloadManager(QObject):
 
     def _solver_notify(self, job: Job, waiting: bool) -> None:
         if waiting:
-            self._detail(job, "Captcha: Fenster geöffnet – bitte prüfen")
-            self.solver_state.emit("Captcha-Fenster geöffnet – bitte im Browser bestätigen")
+            self._detail(job, "Captcha: window opened – please check")
+            self.solver_state.emit("Captcha window opened – please confirm in the browser")
         else:
-            self._detail(job, "Captcha gelöst")
+            self._detail(job, "Captcha solved")
             self.solver_state.emit("")
 
     def _detail(self, job: Job, text: str) -> None:
@@ -306,7 +306,7 @@ class DownloadManager(QObject):
         job._last_emit = now
         self.job_updated.emit(job.id)
 
-    # -- Steuerung ----------------------------------------------------------
+    # -- Controls -----------------------------------------------------------
     def start_all(self) -> None:
         self._paused_all = False
         with self._lock:

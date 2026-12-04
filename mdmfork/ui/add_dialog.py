@@ -1,4 +1,4 @@
-"""Dialog: viele Links auf einmal hinzufügen, mit automatischem Unterordner."""
+"""Dialog: add many links at once, with an automatic subfolder."""
 
 from __future__ import annotations
 
@@ -18,18 +18,18 @@ class AddLinksDialog(QDialog):
         self.settings = settings
         self._manual = False
         self._urls: list[str] = []
-        self.setWindowTitle("Links hinzufügen")
+        self.setWindowTitle("Add links")
         self.setMinimumWidth(760)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
 
-        heading = QLabel("Mehrere Links auf einmal")
+        heading = QLabel("Multiple links at once")
         heading.setObjectName("h1")
         sub = QLabel(
-            "Ein Link pro Zeile. Alle Links landen gemeinsam in einem Unterordner, "
-            "der automatisch aus den Dateinamen erzeugt wird (z. B. „MeinSpiel“)."
+            "One link per line. All links are downloaded into a subfolder that is "
+            "created automatically from the file names (e.g. \u201cMyGame\u201d)."
         )
         sub.setObjectName("muted")
         sub.setWordWrap(True)
@@ -45,7 +45,7 @@ class AddLinksDialog(QDialog):
         )
         root.addWidget(self.links, 1)
 
-        self.info = QLabel("Noch keine Links")
+        self.info = QLabel("No links yet")
         self.info.setObjectName("muted")
         root.addWidget(self.info)
 
@@ -53,26 +53,26 @@ class AddLinksDialog(QDialog):
         form.setColumnStretch(1, 1)
         form.setVerticalSpacing(8)
 
-        form.addWidget(QLabel("Zielordner"), 0, 0)
+        form.addWidget(QLabel("Target folder"), 0, 0)
         self.dir_edit = QLineEdit(settings.download_dir)
         self.dir_edit.setCursorPosition(0)
-        browse = QPushButton("Ändern…")
+        browse = QPushButton("Change\u2026")
         browse.clicked.connect(self._browse)
         form.addWidget(self.dir_edit, 0, 1)
         form.addWidget(browse, 0, 2)
 
-        self.auto_check = QCheckBox("Unterordner automatisch anlegen")
+        self.auto_check = QCheckBox("Create subfolder automatically")
         self.auto_check.setChecked(True)
         form.addWidget(self.auto_check, 1, 0, 1, 3)
 
-        form.addWidget(QLabel("Ordnername"), 2, 0)
+        form.addWidget(QLabel("Folder name"), 2, 0)
         self.folder_edit = QLineEdit()
-        auto_btn = QPushButton("Name aus Links")
+        auto_btn = QPushButton("Name from links")
         auto_btn.clicked.connect(self._auto_name)
         form.addWidget(self.folder_edit, 2, 1)
         form.addWidget(auto_btn, 2, 2)
 
-        self.skip_check = QCheckBox("Vorhandene Dateien überspringen")
+        self.skip_check = QCheckBox("Skip existing files")
         self.skip_check.setChecked(settings.skip_existing)
         form.addWidget(self.skip_check, 3, 0, 1, 3)
         root.addLayout(form)
@@ -84,9 +84,9 @@ class AddLinksDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        cancel = QPushButton("Abbrechen")
+        cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        self.ok_btn = QPushButton("Hinzufügen")
+        self.ok_btn = QPushButton("Add")
         self.ok_btn.setObjectName("primary")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self.accept)
@@ -102,7 +102,7 @@ class AddLinksDialog(QDialog):
 
         self._refresh()
 
-    # -- Verhalten ----------------------------------------------------------
+    # -- Behaviour ----------------------------------------------------------
     def _mark_manual(self) -> None:
         self._manual = True
 
@@ -116,7 +116,7 @@ class AddLinksDialog(QDialog):
         self._update_preview()
 
     def _suggest(self) -> None:
-        """Ordnernamen vorschlagen; belegte Ordner bekommen " (2)" usw."""
+        """Suggest a folder name; folders already in use get " (2)" and so on."""
         if not self._urls or not self.auto_check.isChecked():
             return
         base_dir = self.dir_edit.text().strip() or "."
@@ -124,7 +124,7 @@ class AddLinksDialog(QDialog):
         self.folder_edit.setText(batch.unique_folder(base_dir, name))
 
     def _browse(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Zielordner wählen", self.dir_edit.text())
+        path = QFileDialog.getExistingDirectory(self, "Choose target folder", self.dir_edit.text())
         if path:
             self.dir_edit.setText(path)
 
@@ -146,12 +146,12 @@ class AddLinksDialog(QDialog):
         base = self.dir_edit.text().strip()
         folder = self.folder_edit.text().strip() if self.auto_check.isChecked() else ""
         path = os.path.join(base, folder) if folder else base
-        text = f"Ziel: {path}"
+        text = f"Target: {path}"
         if folder:
-            text += "\nDer Unterordner wird beim Hinzufügen automatisch erstellt."
+            text += "\nThe subfolder is created automatically when you add the links."
         self.preview.setText(text)
 
-    # -- Ergebnis -----------------------------------------------------------
+    # -- Result -------------------------------------------------------------
     def values(self) -> tuple[list[str], str, str, bool]:
         folder = self.folder_edit.text().strip() if self.auto_check.isChecked() else ""
         return self._urls, self.dir_edit.text().strip(), folder, self.skip_check.isChecked()
@@ -161,11 +161,11 @@ class AddLinksDialog(QDialog):
         if not urls:
             return
         if not base:
-            QMessageBox.warning(self, "Zielordner fehlt", "Bitte einen Zielordner wählen.")
+            QMessageBox.warning(self, "Target folder missing", "Please choose a target folder.")
             return
         try:
             os.makedirs(os.path.join(base, folder) if folder else base, exist_ok=True)
         except OSError as e:
-            QMessageBox.critical(self, "Ordner nicht anlegbar", str(e))
+            QMessageBox.critical(self, "Cannot create folder", str(e))
             return
         super().accept()

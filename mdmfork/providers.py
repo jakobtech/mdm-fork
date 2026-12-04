@@ -1,15 +1,15 @@
-"""Host-Erkennung und Auflösen von Download-Seiten.
+"""Host detection and resolution of download pages.
 
-Übernommen/angepasst aus SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
-Bewusst ohne Qt-Abhängigkeit, damit es headless testbar bleibt.
+Adapted from SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
+Deliberately free of Qt dependencies so it stays testable headless.
 
-Drei Klassen von Links:
+Three classes of links:
 
-* ``resolver`` – Cloudflare/Turnstile-Seite, braucht den Browser-Solver
+* ``resolver`` – Cloudflare/Turnstile page, needs the browser solver
   (fuckingfast.co, datanodes.to, bzzhr.to).
-* ``form``     – Countdown + Formular-Post auf der Seite, kein Browser nötig
+* ``form``     – countdown + form post on the page, no browser needed
   (filekeeper.net).
-* ``direct``   – alles andere: ganz normaler HTTP-Download.
+* ``direct``   – everything else: a normal HTTP download.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Hosts, die der Turnstile-Solver (solver.py) auflöst.
+# Hosts resolved by the Turnstile solver (solver.py).
 RESOLVER_HOSTS = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
 
-# Solver-Hosts, deren Ergebnis ohne Browser-Cookies direkt ladbar ist.
+# Solver hosts whose result can be downloaded directly without browser cookies.
 DIRECT_AFTER_SOLVE_HOSTS = ("bzzhr.to",)
 
-# Hosts mit Countdown + Formular (op=download2).
+# Hosts with countdown + form (op=download2).
 FORM_HOSTS = ("filekeeper.net",)
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -40,7 +40,7 @@ BROWSER_UA = (
 
 
 class ResolveError(Exception):
-    """Eine Download-Seite ließ sich nicht in einen direkten Link umwandeln."""
+    """A download page could not be turned into a direct link."""
 
 
 def _host_matches(link: str, hosts) -> bool:
@@ -54,7 +54,7 @@ def _host_matches(link: str, hosts) -> bool:
 
 
 def host_of(link: str) -> str:
-    """Anzeigename des Hosts (ohne www., ohne Port)."""
+    """Display name of the host (without www., without port)."""
     try:
         host = urllib.parse.urlparse(link).hostname or ""
     except Exception:
@@ -84,7 +84,7 @@ def download_resolved_directly(link: str) -> bool:
 
 
 def filename_from_content_disposition(value: str | None) -> str | None:
-    """Dateiname aus einem Content-Disposition-Header (RFC 6266/5987)."""
+    """File name from a Content-Disposition header (RFC 6266/5987)."""
     if not value:
         return None
     m = re.search(r"filename\*\s*=\s*([\w-]+)'[^']*'([^;]+)", value, re.IGNORECASE)
@@ -103,11 +103,11 @@ def filename_from_content_disposition(value: str | None) -> str | None:
 
 
 def filename_from_link(link: str) -> str:
-    """Lokaler Dateiname für einen Link.
+    """Local file name for a link.
 
-    FuckingFast-Links tragen den Namen im Fragment (``.../id#name.rar``),
-    sonst wird das letzte Pfadsegment genommen (ohne Query, damit signierte
-    URLs keine unbrauchbaren Namen erzeugen).
+    FuckingFast links carry the name in the fragment (``.../id#name.rar``),
+    otherwise the last path segment is used (without the query, so signed
+    URLs do not produce unusable names).
     """
     link = link.strip()
     if "#" in link:
@@ -123,7 +123,7 @@ def filename_from_link(link: str) -> str:
 
 
 def parse_countdown(page: str) -> dict:
-    """data-* Attribute des #download-countdown-Elements der Seite."""
+    """data-* attributes of the page's #download-countdown element."""
     m = re.search(r'<[a-z]+\s[^>]*\bid="download-countdown"[^>]*>', page, re.IGNORECASE)
     if not m:
         return {}
@@ -139,11 +139,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 30) -> dict:
-    """Direkten Download-Link für einen FileKeeper-artigen Link holen.
+    """Get the direct download link for a FileKeeper-style link.
 
-    Seite öffnen, Countdown abwarten, dann dasselbe Formular absenden, das der
-    "Free download"-Knopf absendet (op=download2) und das Redirect-Ziel
-    zurückgeben. Rückgabe wie beim Solver: dict mit direct_url/cookies/user_agent.
+    Open the page, wait for the countdown, then submit the same form the
+    "Free download" button submits (op=download2) and return the redirect
+    target. Return value like the solver: dict with direct_url/cookies/user_agent.
     """
     should_stop = should_stop or (lambda: False)
     on_wait = on_wait or (lambda seconds: None)
@@ -159,13 +159,13 @@ def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 
     info = parse_countdown(page)
     if not info.get("code"):
         raise ResolveError(
-            "Die Dateiseite hat keinen Download-Knopf. Die Datei wurde evtl. entfernt "
-            "oder das Seitenlayout hat sich geändert."
+            "The file page has no download button. The file may have been removed "
+            "or the page layout has changed."
         )
     if info.get("has-captcha") == "true":
-        raise ResolveError("Der Host verlangt für diese Datei ein CAPTCHA, das nicht automatisch lösbar ist.")
+        raise ResolveError("This host requires a CAPTCHA for this file that cannot be solved automatically.")
     if info.get("has-password") == "true":
-        raise ResolveError("Diese Datei ist passwortgeschützt.")
+        raise ResolveError("This file is password protected.")
 
     try:
         countdown = int(info.get("countdown") or 0)
@@ -176,7 +176,7 @@ def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 
         end = time.monotonic() + countdown + 1
         while time.monotonic() < end:
             if should_stop():
-                raise RuntimeError("Abgebrochen.")
+                raise RuntimeError("Cancelled.")
             time.sleep(0.25)
 
     form = urllib.parse.urlencode({
@@ -199,8 +199,8 @@ def resolve_form_link(link: str, should_stop=None, on_wait=None, timeout: int = 
         status = e.code
     if not location:
         raise ResolveError(
-            f"Der Host hat keinen Download-Link geliefert (HTTP {status}). "
-            "Die Datei ist evtl. nicht verfügbar oder das Download-Limit erreicht."
+            f"The host did not return a download link (HTTP {status}). "
+            "The file may be unavailable or the download limit has been reached."
         )
     cookies = {c.name: c.value for c in jar}
     return {

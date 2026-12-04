@@ -1,12 +1,12 @@
-"""Einzelverbindungs-Download als Fallback (kein Range-Support, Cloudflare)."""
+"""Single-connection download as a fallback (no range support, Cloudflare)."""
 
 from __future__ import annotations
 
 import os
 
-try:  # curl_cffi imitiert einen echten Chrome-Fingerprint
+try:  # curl_cffi imitates a real Chrome fingerprint
     from curl_cffi import requests as curl_requests
-except Exception:  # pragma: no cover - optionale Abhängigkeit
+except Exception:  # pragma: no cover - optional dependency
     curl_requests = None
 
 import urllib.request
@@ -14,9 +14,9 @@ import urllib.request
 
 def download_single(url: str, path: str, headers: dict | None = None, should_stop=None,
                     on_progress=None, on_size=None, timeout: int = 60) -> bool:
-    """Datei mit einer Verbindung laden, mit Fortsetzen ab vorhandener Teildatei.
+    """Download a file over one connection, resuming a partial file if present.
 
-    Rückgabe True bei Erfolg, False wenn abgebrochen wurde.
+    Returns True on success, False when the download was cancelled.
     """
     should_stop = should_stop or (lambda: False)
     on_progress = on_progress or (lambda n: None)
@@ -33,7 +33,7 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
         r = session.get(url, headers=req_headers, stream=True, timeout=timeout, allow_redirects=True)
         try:
             if r.status_code >= 400:
-                raise RuntimeError(f"HTTP {r.status_code} vom Server")
+                raise RuntimeError(f"HTTP {r.status_code} from server")
             partial = r.status_code == 206
             mode = "ab" if existing and partial else "wb"
             if not (existing and partial):
@@ -52,12 +52,12 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
                     written += len(chunk)
                     on_progress(written)
             if total and written != total:
-                raise IOError(f"Download unvollständig ({written} von {total} Bytes)")
+                raise IOError(f"Incomplete download ({written} of {total} bytes)")
             return True
         finally:
             r.close()
 
-    # Fallback ohne curl_cffi: urllib
+    # Fallback without curl_cffi: urllib
     req = urllib.request.Request(url, headers=req_headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         status = getattr(r, "status", 200) or 200

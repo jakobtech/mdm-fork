@@ -1,22 +1,22 @@
-"""Automatischer Cloudflare-Turnstile-/CAPTCHA-Löser für Datei-Hoster.
+"""Automatic Cloudflare Turnstile / CAPTCHA solver for file hosts.
 
-Übernommen/angepasst aus SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
-Nutzt einen echten (normalerweise unsichtbaren) Chromium über nodriver, löst
-die Turnstile-Prüfung und holt den direkten Download-Link.
+Adapted from SilverSpoon (billysams21/SilverSpoon), GPL-3.0.
+Uses a real (normally invisible) Chromium through nodriver, solves the
+Turnstile challenge and fetches the direct download link.
 
-Unterstützte Hosts und ihre Besonderheiten:
+Supported hosts and their quirks:
 
-* ``fuckingfast.co`` – Turnstile-Token im Seitenfenster, danach ``POST /f/<id>/go``
-  mit ``HX-Request``-Headern; die Antwort trägt den Link im ``HX-Redirect``.
-* ``datanodes.to``   – mehrstufig: "Continue to Download" -> Turnstile ->
-  Countdown -> "Start Download", Antwort ist JSON mit ``url``.
-* ``bzzhr.to``       – Cloudflare-"Just a moment"-Seite, danach ein htmx-GET
-  auf den Download-Knopf, der per ``HX-Redirect`` zur Datei führt. Uploads, die
-  nur mit passendem Referrer ausgeliefert werden, werden mit der
-  Partner-Seite als Referer erneut geöffnet.
+* ``fuckingfast.co`` – Turnstile token in the page, then ``POST /f/<id>/go``
+  with ``HX-Request`` headers; the response carries the link in ``HX-Redirect``.
+* ``datanodes.to``   – multi-step: "Continue to Download" -> Turnstile ->
+  countdown -> "Start Download", the response is JSON with ``url``.
+* ``bzzhr.to``       – Cloudflare "Just a moment" page, then an htmx GET on
+  the download button, which leads to the file via ``HX-Redirect``. Uploads
+  that are only served with a matching referrer are reopened with the
+  partner page as referrer.
 
-Falls die Prüfung nicht von allein durchläuft, wird das Browserfenster
-eingeblendet, damit man einmal klicken kann – genau wie bei SilverSpoon.
+If the challenge does not pass on its own, the browser window is revealed so
+you can click once – just like SilverSpoon.
 """
 
 from __future__ import annotations
@@ -37,13 +37,13 @@ logger = logging.getLogger(__name__)
 try:
     import nodriver
     import nodriver.cdp as cdp
-except Exception:  # pragma: no cover - Solver ist optional
+except Exception:  # pragma: no cover - the solver is optional
     nodriver = None
     cdp = None
 
 
 def find_browsers() -> list[str]:
-    """Gebündelten Chromium, Playwright-Chromium oder System-Browser finden."""
+    """Find a bundled Chromium, a Playwright Chromium or a system browser."""
     app_dir = (
         os.path.dirname(os.path.abspath(sys.executable))
         if getattr(sys, "frozen", False)
@@ -119,7 +119,7 @@ class TurnstileSolver:
         self._stop_requested = False
         self._init_lock = threading.Lock()
 
-    # -- Async-Brücke -------------------------------------------------------
+    # -- Async bridge -------------------------------------------------------
     def _ensure_loop(self) -> None:
         with self._init_lock:
             if self._loop is not None:
@@ -150,7 +150,7 @@ class TurnstileSolver:
                 if inspect.isawaitable(result):
                     await asyncio.wait_for(result, timeout=3.0)
             except Exception as e:
-                logger.warning("Solver: Browser konnte nicht sauber beendet werden: %s", e)
+                logger.warning("Solver: could not shut the browser down cleanly: %s", e)
             self._browser = None
             self._tab = None
 
@@ -159,18 +159,18 @@ class TurnstileSolver:
             return
         if nodriver is None:
             raise SolverUnavailable(
-                "Der Captcha-Löser braucht das Paket 'nodriver'. "
-                "Bitte 'pip install -r requirements.txt' ausführen.")
+                "The captcha solver needs the 'nodriver' package. "
+                "Please run 'pip install -r requirements.txt'.")
         candidates = find_browsers()
         if not candidates:
             raise SolverUnavailable(
-                "Kein Chrome/Chromium gefunden. Bitte Chrome oder Chromium installieren "
+                "No Chrome/Chromium found. Please install Chrome or Chromium "
                 "(Fedora: 'sudo dnf install chromium'; Windows: Google Chrome).")
         os.makedirs(self._profile_dir, exist_ok=True)
         last_err = None
         for browser_path in candidates:
             try:
-                logger.info("Solver: starte Browser %s", browser_path)
+                logger.info("Solver: starting browser %s", browser_path)
                 self._browser = await nodriver.start(
                     headless=False,
                     browser_executable_path=browser_path,
@@ -218,13 +218,13 @@ class TurnstileSolver:
                         }).observe(document, {childList: true, subtree: true});
                     })();"""
                 ))
-                logger.info("Solver: Browser bereit, Popups blockiert")
+                logger.info("Solver: browser ready, popups blocked")
                 return
             except Exception as e:
                 last_err = e
-                logger.warning("Solver: %s startet nicht: %s", browser_path, e)
+                logger.warning("Solver: %s failed to start: %s", browser_path, e)
                 self._browser = None
-        raise SolverUnavailable(f"Kein Browser konnte gestartet werden. Letzter Fehler: {last_err}")
+        raise SolverUnavailable(f"Could not start any browser. Last error: {last_err}")
 
     async def _navigate(self, link: str, referrer: str | None = None):
         if self._tab is None:
@@ -239,7 +239,7 @@ class TurnstileSolver:
         except Exception as e:
             logger.warning("Solver: Navigation fehlgeschlagen (%s)", e)
             self._tab = None
-            raise RuntimeError("Navigation im Solver-Browser fehlgeschlagen.")
+            raise RuntimeError("Navigation in the solver browser failed.")
 
         try:
             page_url = await asyncio.wait_for(
@@ -252,7 +252,7 @@ class TurnstileSolver:
                 or "bzzhr.to" in page_url or ("bzzhr.to" in link and page_url.startswith("http"))):
             logger.warning("Solver: unerwartete URL nach Navigation: %s", page_url)
             self._tab = None
-            raise RuntimeError("Der Solver-Browser ist auf einer falschen Seite gelandet.")
+            raise RuntimeError("The solver browser ended up on the wrong page.")
         return tab
 
     async def _ask_user(self, tab) -> None:
@@ -264,7 +264,7 @@ class TurnstileSolver:
                 await tab.set_window_state(left=50, top=50, width=500, height=550, state="normal")
             await tab.bring_to_front()
         except Exception as e:
-            logger.warning("Solver: Fenster konnte nicht gezeigt werden: %s", e)
+            logger.warning("Solver: could not show the window: %s", e)
         if self._notify:
             self._notify(True)
 
@@ -276,7 +276,7 @@ class TurnstileSolver:
             if not self.show_window:
                 await tab.set_window_state(left=-32000, top=-32000, width=500, height=550, state="normal")
         except Exception as e:
-            logger.warning("Solver: Fenster konnte nicht versteckt werden: %s", e)
+            logger.warning("Solver: could not hide the window: %s", e)
         if self._notify:
             self._notify(False)
 
@@ -305,7 +305,7 @@ class TurnstileSolver:
                 wait = self.TOKEN_TIMEOUT + (self.USER_SOLVE_TIME if last else 0)
                 for i in range(wait):
                     if self._stop_requested:
-                        raise RuntimeError("Solver abgebrochen.")
+                        raise RuntimeError("Solver aborted.")
                     try:
                         raw = await asyncio.wait_for(tab.evaluate(
                             "JSON.stringify(window.turnstileToken || "
@@ -334,8 +334,8 @@ class TurnstileSolver:
             if not isinstance(token, str) or len(token) <= 20:
                 waited = self.TOKEN_TIMEOUT * self.MAX_ATTEMPTS + self.USER_SOLVE_TIME
                 raise RuntimeError(
-                    f"Cloudflare Turnstile war nach {waited} Sekunden nicht gelöst. "
-                    "Evtl. ist die IP geflaggt oder die Prüfung im Fenster wurde nicht abgeschlossen.")
+                    f"Cloudflare Turnstile was not solved after {waited} seconds. "
+                    "The IP may be flagged or the challenge in the window was not completed.")
             await self._user_done(tab)
 
         fetch_js = (
@@ -358,14 +358,14 @@ class TurnstileSolver:
             except Exception:
                 result = json.loads(raw.replace("\\'", "'").replace('\\"', '"'))
         else:
-            raise RuntimeError(f"Unerwartetes Ergebnis vom Solver: {type(raw)}")
+            raise RuntimeError(f"Unexpected result from the solver: {type(raw)}")
 
         status = result.get("status")
         direct_url = result.get("hxRedirect")
         if status != 200 or not direct_url:
             raise RuntimeError(
-                f"Direkter Link konnte nicht ermittelt werden. POST /go gab HTTP {status} zurück. "
-                f"Antwort: {result.get('bodyHead', '')}")
+                f"Could not determine the direct link. POST /go returned HTTP {status}. "
+                f"Response: {result.get('bodyHead', '')}")
         return direct_url
 
     # -- DataNodes ----------------------------------------------------------
@@ -430,7 +430,7 @@ class TurnstileSolver:
         state = {}
         while not direct_url:
             if self._stop_requested:
-                raise RuntimeError("Solver abgebrochen.")
+                raise RuntimeError("Solver aborted.")
             now = asyncio.get_running_loop().time()
             if now > deadline:
                 break
@@ -438,7 +438,7 @@ class TurnstileSolver:
             try:
                 state = json.loads(await tab.evaluate(self._DATANODES_STEP_JS)) or {}
             except Exception:
-                continue  # mitten in einer Navigation
+                continue  # in the middle of a navigation
             if state.get("url"):
                 direct_url = state["url"]
                 break
@@ -449,15 +449,15 @@ class TurnstileSolver:
                     deadline += self.USER_SOLVE_TIME
                 if now - captcha_since > captcha_timeout:
                     raise RuntimeError(
-                        f"DataNodes-Turnstile war nach {captcha_timeout} Sekunden nicht gelöst.")
+                        f"DataNodes Turnstile was not solved after {captcha_timeout} seconds.")
             else:
                 captcha_since = None
                 await self._user_done(tab)
 
         if not direct_url:
             raise RuntimeError(
-                "DataNodes hat keinen direkten Download-Link geliefert "
-                f"(letzter Schritt: {state.get('clicked') or state.get('waiting') or 'kein Download-Knopf'}).")
+                "DataNodes did not return a direct download link "
+                f"(last step: {state.get('clicked') or state.get('waiting') or 'no download button'}).")
         return direct_url
 
     # -- BZZHR --------------------------------------------------------------
@@ -485,7 +485,7 @@ class TurnstileSolver:
         link_origin = f"{parsed.scheme}://{parsed.netloc}"
         while href is None:
             if self._stop_requested:
-                raise RuntimeError("Solver abgebrochen.")
+                raise RuntimeError("Solver aborted.")
             await asyncio.sleep(1)
             now = loop.time()
             try:
@@ -498,7 +498,7 @@ class TurnstileSolver:
             if state.get("origin") and state["origin"] != link_origin:
                 if partner:
                     raise RuntimeError(
-                        f"bzzhr.to schickt den Browser immer wieder zu {state.get('origin')} statt zur Dateiseite.")
+                        f"bzzhr.to keeps sending the browser to {state.get('origin')} instead of the file page.")
                 partner = state["origin"] + "/"
                 tab = await self._navigate(link, referrer=partner)
                 start, challenge_since = loop.time(), None
@@ -509,11 +509,11 @@ class TurnstileSolver:
                     await self._ask_user(tab)
                 if now - challenge_since > challenge_timeout:
                     raise RuntimeError(
-                        f"bzzhr.to Cloudflare-Prüfung war nach {challenge_timeout} Sekunden nicht gelöst.")
+                        f"bzzhr.to Cloudflare challenge was not solved after {challenge_timeout} seconds.")
             elif now - start > 30:
                 raise RuntimeError(
-                    "Die bzzhr.to-Seite hat keinen Download-Knopf. Datei evtl. entfernt "
-                    "oder Seitenlayout geändert.")
+                    "The bzzhr.to page has no download button. The file may have been removed "
+                    "or the page layout changed.")
         await self._user_done(tab)
 
         raw = await tab.evaluate(
@@ -525,11 +525,11 @@ class TurnstileSolver:
         result = json.loads(raw) if isinstance(raw, str) else (raw or {})
         if not result.get("hx"):
             raise RuntimeError(
-                f"bzzhr.to hat keinen Download-Link geliefert (HTTP {result.get('status')}). "
-                "Link abgelaufen oder Datei nicht verfügbar.")
+                f"bzzhr.to did not return a download link (HTTP {result.get('status')}). "
+                "The link expired or the file is not available.")
         return urllib.parse.urljoin(link, result["hx"])
 
-    # -- Öffentliche API ----------------------------------------------------
+    # -- Public API ---------------------------------------------------------
     async def _resolve_direct_link_async(self, link: str, notify=None) -> dict:
         async with self._browser_lock:
             self._notify, self._revealed = notify, False
@@ -576,8 +576,8 @@ class TurnstileSolver:
             raise
 
     def get_direct_link(self, link: str, notify=None, timeout: int | None = None) -> dict:
-        """Link auflösen; blockiert. ``notify(True/False)`` meldet, wenn das
-        Fenster für einen manuellen Klick eingeblendet bzw. wieder versteckt wird."""
+        """Resolve a link; blocks. ``notify(True/False)`` reports when the window
+        is revealed for a manual click and when it is hidden again."""
         if timeout:
             self.TOKEN_TIMEOUT = timeout
         self._stop_requested = False
@@ -592,12 +592,12 @@ class TurnstileSolver:
         return self._cookies or {}
 
     def stop(self) -> None:
-        """Solver beenden, ohne die App hängen zu lassen (auch mitten im Lösen).
+        """Stop the solver without letting the app hang (even mid-solve).
 
-        ``_close_browser`` braucht die Browser-Sperre; die hält gerade die
-        laufende Auflösung. Sie merkt am ``_stop_requested``-Flag innerhalb
-        einer Sekunde, dass sie aufhören soll – deshalb reicht ein kurzes
-        Zeitlimit, statt unbegrenzt zu warten.
+        ``_close_browser`` needs the browser lock, which the running resolve
+        currently holds. It notices the ``_stop_requested`` flag within a
+        second and stops – so a short timeout is enough instead of waiting
+        forever.
         """
         self._stop_requested = True
         loop = self._loop

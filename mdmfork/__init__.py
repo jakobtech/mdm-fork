@@ -1,8 +1,9 @@
-"""MDM Fork – Batch-Downloader mit Captcha-Löser.
+"""MDM Fork – batch downloader with captcha solver.
 
-Eigener Fork im Stil von Mister Download Manager (anefzaoui/misterdownloadmanager),
-mit der Host-/Solver-Logik aus SilverSpoon (billysams21/SilverSpoon).
-Lizenz: GPL-3.0-or-later.
+An independent fork in the style of Mister Download Manager
+(anefzaoui/misterdownloadmanager), using the host and solver logic from
+SilverSpoon (billysams21/SilverSpoon).
+License: GPL-3.0-or-later.
 """
 
 APP_NAME = "MDM Fork"
