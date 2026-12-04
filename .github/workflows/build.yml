@@ -1,0 +1,46 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Abhängigkeiten
+        run: pip install -r requirements.txt pyinstaller
+      - name: EXE bauen
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name MDM-Fork --collect-all nodriver --collect-all curl_cffi main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MDM-Fork-Windows
+          path: dist/MDM-Fork.exe
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Systembibliotheken
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon0 libxcb-cursor0 libgl1
+      - name: Abhängigkeiten
+        run: pip install -r requirements.txt pyinstaller
+      - name: Binary bauen
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name MDM-Fork --collect-all nodriver --collect-all curl_cffi main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MDM-Fork-Linux
+          path: dist/MDM-Fork

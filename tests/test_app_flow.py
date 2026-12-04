@@ -1,0 +1,286 @@
+"""App-Tests: Dialog -> Batch -> Download -> Pause/Resume -> Persistenz.
+
+Läuft ohne Bildschirm (Qt offscreen) gegen einen lokalen HTTP-Server.
+Aufruf: python tests/test_app_flow.py
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("MDM_FORK_HOME", tempfile.mkdtemp(prefix="mdm-flow-home-"))
+
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from mdmfork import batch  # noqa: E402
+from mdmfork.engine import DownloadManager  # noqa: E402
+from mdmfork.store import Settings, load_queue, save_queue  # noqa: E402
+from mdmfork.ui.add_dialog import AddLinksDialog  # noqa: E402
+from mdmfork.ui.mainwindow import MainWindow  # noqa: E402
+from mdmfork.ui.settings_dialog import SettingsDialog  # noqa: E402
+from mdmfork.ui.theme import STYLESHEET  # noqa: E402
+
+FILES = {
+    "/dl/Alpha.part01.rar": os.urandom(2 * 1024 * 1024),
+    "/dl/Alpha.part02.rar": os.urandom(1536 * 1024),
+    "/dl/Alpha.part03.rar": os.urandom(1024 * 1024),
+}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        payload = FILES.get(self.path)
+        if payload is None:
+            body = b"nicht da"
+            self.send_response(404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        rng = self.headers.get("Range")
+        start, end = 0, len(payload) - 1
+        if rng:
+            first, _, last = rng.split("=", 1)[1].partition("-")
+            start = int(first or 0)
+            end = int(last) if last else end
+            end = min(end, len(payload) - 1)
+        body = payload[start:end + 1]
+        self.send_response(206 if rng else 200)
+        if rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+def _wait(app, predicate, timeout=60.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _fresh_home() -> str:
+    home = tempfile.mkdtemp(prefix="mdm-flow-home-")
+    os.environ["MDM_FORK_HOME"] = home
+    return home
+
+
+def test_dialog_batch_download_and_filters(app, base):
+    home = _fresh_home()
+    target = os.path.join(home, "Downloads")
+    settings = Settings(download_dir=target, connections=2, max_parallel=2)
+    window = MainWindow(settings)
+    window.show()
+    try:
+        text = "\n".join(base + path for path in FILES)
+        dialog = AddLinksDialog(settings, window)
+        dialog.links.setPlainText(text)
+        app.processEvents()
+        assert dialog.folder_edit.text() == "Alpha", dialog.folder_edit.text()
+        assert "Alpha" in dialog.preview.text()
+        assert dialog.ok_btn.isEnabled()
+        assert dialog.accept() is None and dialog.result() == 1  # QDialog.Accepted
+
+        urls, base_dir, folder, skip = dialog.values()
+        window.engine.add_batch(urls, base_dir, folder, skip)
+        app.processEvents()
+        assert window.table.rowCount() == 3, window.table.rowCount()
+        assert window.groups.count() == 1
+        assert "Alpha  (3)" in window.groups.item(0).text()
+
+        window.engine.start_all()
+        assert _wait(app, lambda: all(
+            window.engine.jobs[i].status in ("done", "error") for i in window.engine.order)), \
+            [window.engine.jobs[i].status for i in window.engine.order]
+
+        for name, payload in FILES.items():
+            path = os.path.join(target, "Alpha", os.path.basename(name))
+            assert os.path.isfile(path), path
+            with open(path, "rb") as handle:
+                assert handle.read() == payload, f"Inhalt {name} weicht ab"
+
+        rows = {window.table.item(r, 0).text(): window.table.item(r, 5).text() for r in range(3)}
+        assert all(status == "Fertig" for status in rows.values()), rows
+        assert window.table.item(0, 2).text().endswith("MB"), window.table.item(0, 2).text()
+
+        # Filter: "Abgeschlossen" zeigt alle, "Aktiv" keine.
+        window.filters.setCurrentRow(3)
+        app.processEvents()
+        assert all(not window.table.isRowHidden(r) for r in range(3))
+        window.filters.setCurrentRow(1)
+        app.processEvents()
+        assert all(window.table.isRowHidden(r) for r in range(3))
+        # Gruppen-Filter
+        window.groups.setCurrentRow(0)
+        app.processEvents()
+        assert all(not window.table.isRowHidden(r) for r in range(3))
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_pause_resume_remove(app, base):
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"), max_parallel=1)
+    window = MainWindow(settings)
+    window.show()
+    try:
+        urls = [base + "/dl/Alpha.part01.rar"]
+        window.engine.add_batch(urls, settings.download_dir, "Pause", False)
+        job_id = window.engine.order[0]
+        window.table.selectRow(0)
+        window._pause()
+        app.processEvents()
+        assert window.engine.jobs[job_id].status == "paused"
+        window._start()
+        assert _wait(app, lambda: window.engine.jobs[job_id].status == "done"), \
+            window.engine.jobs[job_id].status
+        assert window.table.item(0, 5).text() == "Fertig"
+
+        window.engine.remove(job_id)
+        app.processEvents()
+        assert window.table.rowCount() == 0
+        assert window.groups.count() == 0
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_error_status(app, base):
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"))
+    window = MainWindow(settings)
+    try:
+        window.engine.add_batch([base + "/dl/Fehlt.part01.rar"], settings.download_dir, "Fehler", False)
+        job_id = window.engine.order[0]
+        window.engine.start_all()
+        assert _wait(app, lambda: window.engine.jobs[job_id].status in ("error", "done")), \
+            window.engine.jobs[job_id].status
+        job = window.engine.jobs[job_id]
+        assert job.status == "error", job.status
+        assert job.error, "keine Fehlermeldung"
+        assert window.table.item(0, 5).text() == "Fehler"
+        assert job.error in window.table.item(0, 5).toolTip()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_settings_and_queue_persistence(app, base):
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"))
+    dialog = SettingsDialog(settings)
+    dialog.connections.setValue(7)
+    dialog.max_parallel.setValue(2)
+    dialog.timeout.setValue(33)
+    dialog.show_window.setChecked(True)
+    dialog._save()
+    reloaded = Settings.load()
+    assert (reloaded.connections, reloaded.max_parallel, reloaded.solver_timeout) == (7, 2, 33)
+    assert reloaded.show_solver_window is True
+
+    manager = DownloadManager(reloaded)
+    manager.add_batch([base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],
+                      reloaded.download_dir, "Wieder", False)
+    save_queue(manager.snapshot())
+    manager.shutdown()
+
+    assert len(load_queue()) == 2
+    window = MainWindow(Settings.load())
+    try:
+        assert window.table.rowCount() == 2, window.table.rowCount()
+        assert window.table.item(0, 1).text() == "Wieder"
+        assert window.engine.jobs[window.engine.order[0]].status == "queued"
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_many_links_and_bad_names(app, base):
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"))
+    window = MainWindow(settings)
+    try:
+        urls = [base + "/dl/Teil.part01.rar"] * 3
+        urls += [base + "/dl/Big:Game?*.part01.rar", base + "/dl/Big:Game?*.part02.rar"]
+        window.engine.add_batch(urls, settings.download_dir, "Viele", False)
+        app.processEvents()
+        names = [window.table.item(r, 0).text() for r in range(window.table.rowCount())]
+        assert len(names) == 5, names
+        assert len(set(names)) == 5, names
+        assert all("?" not in n and ":" not in n and "*" not in n for n in names), names
+        # Duplikate bekommen einen Zähler vor der Endung, Teile bleiben lesbar.
+        assert names[0] == "Teil.part01.rar" and names[1] == "Teil.part01 (2).rar", names[:2]
+        assert names[2] == "Teil.part01 (3).rar", names[:3]
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_folder_collision(app):
+    home = _fresh_home()
+    target = os.path.join(home, "Downloads")
+    os.makedirs(os.path.join(target, "Spiel"))
+    with open(os.path.join(target, "Spiel", "vorhanden.bin"), "wb") as handle:
+        handle.write(b"x")
+    settings = Settings(download_dir=target)
+    dialog = AddLinksDialog(settings)
+    dialog.links.setPlainText("https://fuckingfast.co/a#Spiel.part01.rar")
+    app.processEvents()
+    assert dialog.folder_edit.text() == "Spiel (2)", dialog.folder_edit.text()
+    assert batch.group_name_for(["https://x/a#Spiel.part01.rar"]) == "Spiel"
+
+
+def main() -> int:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    app = QApplication(sys.argv)
+    app.setStyleSheet(STYLESHEET)
+
+    tests = [
+        ("Dialog -> Batch -> Download -> Filter", lambda: test_dialog_batch_download_and_filters(app, base)),
+        ("Pause/Resume/Entfernen", lambda: test_pause_resume_remove(app, base)),
+        ("Fehlerstatus", lambda: test_error_status(app, base)),
+        ("Einstellungen + Warteschlange", lambda: test_settings_and_queue_persistence(app, base)),
+        ("Viele Links + Dateinamen", lambda: test_many_links_and_bad_names(app, base)),
+        ("Ordner-Kollision", lambda: test_folder_collision(app)),
+    ]
+    failed = 0
+    for name, test in tests:
+        try:
+            test()
+            print(f"  OK   {name}")
+        except Exception as e:
+            failed += 1
+            print(f"  FAIL {name}: {type(e).__name__}: {e}")
+    server.shutdown()
+    print(f"\n{len(tests) - failed}/{len(tests)} App-Tests bestanden")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
