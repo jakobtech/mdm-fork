@@ -102,6 +102,7 @@ class DownloadManager(QObject):
     jobs_removed = pyqtSignal(list)
     log = pyqtSignal(str)
     solver_state = pyqtSignal(str)
+    all_finished = pyqtSignal()
     _wake = pyqtSignal()
 
     def __init__(self, settings, parent=None):
@@ -111,6 +112,7 @@ class DownloadManager(QObject):
         self.order: list[str] = []
         self._lock = threading.RLock()
         self._paused_all = True
+        self._finished_fired = False
         self._solver: TurnstileSolver | None = None
         self._wake.connect(self._schedule, Qt.ConnectionType.QueuedConnection)
 
@@ -144,6 +146,7 @@ class DownloadManager(QObject):
                 self.order.append(job.id)
             ids.append(job.id)
             self.job_added.emit(job.id)
+        self._finished_fired = False
         self.log.emit(f"{plural_links(len(ids))} → {path}")
         self._wake.emit()
         return ids
@@ -174,6 +177,8 @@ class DownloadManager(QObject):
                 self.jobs[job.id] = job
                 self.order.append(job.id)
             self.job_added.emit(job.id)
+        if entries:
+            self._finished_fired = False
 
     def snapshot(self) -> list[dict]:
         with self._lock:
@@ -194,6 +199,9 @@ class DownloadManager(QObject):
         with self._lock:
             if job.status != "queued":
                 return
+            # Work is going on again, so the “everything is finished” report
+            # has to be allowed to fire once the list drains again.
+            self._finished_fired = False
             job.status = "resolving" if job.kind in ("resolver", "form") else "downloading"
             job.error = ""
         job.stop.clear()
@@ -280,7 +288,24 @@ class DownloadManager(QObject):
             job.speed = 0.0
             job._samples = []
             self.job_updated.emit(job.id)
+            self._note_all_finished()
             self._wake.emit()
+
+    def _note_all_finished(self) -> None:
+        """Report once when every file in the list is really done.
+
+        Only a list where nothing is queued, running, paused, retrying or
+        failed counts as finished – so a shutdown never happens while there is
+        still work (or a retry) left.
+        """
+        with self._lock:
+            if self._finished_fired or not self.jobs:
+                return
+            if any(job.status not in ("done", "skipped") for job in self.jobs.values()):
+                return
+            self._finished_fired = True
+        self.log.emit("All downloads finished")
+        self.all_finished.emit()
 
     def _skip(self, job: Job) -> bool:
         """Check a file that is already there before it is skipped.

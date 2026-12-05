@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
 )
 
-from .. import network
+from .. import network, power
 
 
 class SettingsDialog(QDialog):
@@ -91,6 +91,17 @@ class SettingsDialog(QDialog):
             "“Retry failed” button. The pause between attempts starts at 5 s and "
             "grows to 60 s; the file is tried again until it downloads.")
         root.addWidget(self.retry_check)
+
+        self.shutdown_check = QCheckBox(
+            "Shut down the computer when every download has finished")
+        self.shutdown_check.setChecked(settings.shutdown_when_done)
+        self.shutdown_check.setToolTip(
+            "Once the last file in the list is done, a window counts down from "
+            f"{power.DELAY_SECONDS} s and then powers the machine off – the countdown "
+            "can still be cancelled. Everything has to be finished: a paused, "
+            "retrying or failed file keeps the computer on. Works on Windows "
+            "(shutdown /s) and Linux (systemctl poweroff).")
+        root.addWidget(self.shutdown_check)
 
         self.show_window = QCheckBox("Show solver browser window from the start")
         self.show_window.setChecked(settings.show_solver_window)
@@ -197,6 +208,7 @@ class SettingsDialog(QDialog):
         self.settings.adapter = self._adapter_value()
         self.settings.require_adapter = self.require_check.isChecked()
         self.settings.retry_on_error = self.retry_check.isChecked()
+        self.settings.shutdown_when_done = self.shutdown_check.isChecked()
         self.settings.save()
         try:
             network.configure(self.settings.adapter)

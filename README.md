@@ -28,6 +28,7 @@
 - **Locked to your adapter** – the adapter dropdown sits right in the toolbar. It is on the safe side by default: without a selected adapter **nothing is downloaded at all**, and if the chosen adapter disappears every transfer stops instead of falling back to the default route – no IP leak.
 - **Retry failed** – the button at the bottom queues every file that ended in an error again and downloads it once more.
 - **Retry on error** – switch it on in the settings and a failed file is queued again by itself: the pause starts at 5 s, grows to 60 s and it keeps trying until the download works.
+- **Shut down when finished** – tick it in the settings and the PC powers itself off once the last file is done: a window counts down from 60 s and can still be cancelled. Works on Windows (`shutdown /s`) and Linux (`systemctl poweroff`). A paused, retrying or failed file keeps the computer on.
 
 ## Screenshots
 
@@ -40,7 +41,7 @@
 | Add links | Settings |
 |:--:|:--:|
 | <img src="docs/screenshot-add.png" alt="Add links dialog" width="420"> | <img src="docs/screenshot-settings.png" alt="Settings dialog" width="330"> |
-| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, captcha timeout, retry on error, the adapter and the adapter lock.</sub> |
+| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, captcha timeout, retry on error, shut down when done, the adapter and the adapter lock.</sub> |
 
 ## Adapter lock
 
@@ -61,6 +62,23 @@ box. While no adapter is selected, every job stops with
 *“No network adapter selected – nothing is downloaded”*, so a forgotten selection cannot leak your
 real IP address over the default route. The switch can be turned off in the settings if you really
 want to download unbound.
+
+**What the binding covers**
+
+- Every download connection (segmented and single), every size probe and the page resolver, als
+  after redirects.
+- The solver's Chrome, through the tunnel – including its cookies and the direct link it returns.
+- Changing the adapter (or clearing it) while files are running pauses them first, so no job can
+  open a new connection over a route you did not pick. Press **Start** to carry on with the new
+  adapter.
+- The solver browser is restarted when the adapter changes; it never keeps an old proxy (or none)
+  from an earlier setting.
+
+**What it does not cover:** the DNS lookup. Host names are resolved by the system resolver before
+a socket is bound, and that resolver may ask your router over the normal connection. A full-tunnel
+VPN that pushes its own DNS server (for example `DNS = 10.2.0.1` in a WireGuard config) keeps those
+queries inside the tunnel; with a split tunnel your provider can still see which hosts you contact
+even though no download byte ever leaves the tunnel. If that matters for you, use a full tunnel.
 
 ## Quick start
 
@@ -121,6 +139,7 @@ python tests/test_solver_integration.py  # real Chrome against a local fake host
 - Settings live in `%APPDATA%\Vireo` (Windows) and `~/.config/vireo` (Linux).
 - A wrong size or a wrong checksum makes the download fail instead of appearing as done – resume it to download the rest.
 - A file that is already in the folder is checked by size and checksum before it is skipped; if the check fails, it is downloaded again.
+- “Shut down when every download has finished” only fires when nothing is left: a paused, queued, retrying or failed file keeps the PC on.
 - Only download content you have the rights to.
 
 ## Credits

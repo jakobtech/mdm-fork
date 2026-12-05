@@ -38,6 +38,7 @@ class Settings:
     adapter: str = ""
     require_adapter: bool = True
     retry_on_error: bool = False
+    shutdown_when_done: bool = False
 
     @classmethod
     def load(cls) -> "Settings":

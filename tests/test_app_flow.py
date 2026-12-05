@@ -213,12 +213,15 @@ def test_settings_and_queue_persistence(app, base):
     dialog.timeout.setValue(33)
     dialog.show_window.setChecked(True)
     dialog.retry_check.setChecked(True)
+    dialog.shutdown_check.setChecked(True)
     dialog._save()
     reloaded = Settings.load()
     assert (reloaded.connections, reloaded.max_parallel, reloaded.solver_timeout) == (7, 2, 33)
     assert reloaded.show_solver_window is True
     assert reloaded.retry_on_error is True
+    assert reloaded.shutdown_when_done is True
     assert reloaded.require_adapter is True, "the adapter lock must stay on by default"
+    assert Settings().shutdown_when_done is False, "shutting the PC down is opt-in"
 
     manager = DownloadManager(reloaded)
     manager.add_batch([base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],

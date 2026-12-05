@@ -175,6 +175,48 @@ def test_single_download():
         server.shutdown()
 
 
+def test_power_commands():
+    """Shutting down picks the right command for the platform – and reports it."""
+    from vireo import power
+
+    commands = power.commands()
+    assert commands and all(isinstance(cmd, list) and cmd for cmd in commands), commands
+    if sys.platform == "win32":
+        assert commands[0] == ["shutdown", "/s", "/t", "0"], commands
+    else:
+        assert commands[0] == ["systemctl", "poweroff"], commands
+    assert power.DELAY_SECONDS >= 10, power.DELAY_SECONDS
+
+    # Patch the runner: the real command must never run in a test.
+    class _Result:
+        returncode = 0
+        stderr = b""
+
+    class _Failed(_Result):
+        returncode = 1
+        stderr = b"permission denied"
+
+    ran: list[list[str]] = []
+    original_which, original_run = power.shutil.which, power.subprocess.run
+    power.shutil.which = lambda name: f"/usr/bin/{name}"
+    try:
+        power.subprocess.run = lambda cmd, **kwargs: ran.append(cmd) or _Result()
+        assert power.shutdown() == " ".join(commands[0]), power.shutdown
+        assert ran == [commands[0]], ran
+
+        ran.clear()
+        power.subprocess.run = lambda cmd, **kwargs: ran.append(cmd) or _Failed()
+        try:
+            power.shutdown()
+        except RuntimeError as e:
+            assert "permission denied" in str(e), str(e)
+        else:
+            raise AssertionError("a failing shutdown command has to be reported")
+        assert ran == commands, ran
+    finally:
+        power.shutil.which, power.subprocess.run = original_which, original_run
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     failed = 0

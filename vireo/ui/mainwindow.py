@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME, integrity, network
+from .. import APP_NAME, integrity, network, power
 from ..batch import plural_links
 from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self._expanded: set[str] = set()
         self._filter = ("all", None)
         self._closing = False
+        self._shutdown_pending = False
 
         self.setWindowTitle(f"{APP_NAME} – Batch downloader")
         self.resize(1180, 720)
@@ -224,6 +225,7 @@ class MainWindow(QMainWindow):
         self.engine.job_added.connect(self._on_job_added)
         self.engine.job_updated.connect(self._on_job_updated)
         self.engine.jobs_removed.connect(self._on_jobs_removed)
+        self.engine.all_finished.connect(self._on_all_finished)
         self.engine.solver_state.connect(self.solver_label.setText)
         self.engine.log.connect(self.log_label.setText)
 
@@ -586,9 +588,11 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
     def _settings(self) -> None:
+        previous = (self.settings.adapter or "").strip()
         SettingsDialog(self.settings, self).exec()
         self._fill_adapter_combo()
         self._refresh_adapter()
+        self._binding_changed(previous)
 
     def _fill_adapter_combo(self) -> None:
         """List every adapter found on the machine, current one selected."""
@@ -606,8 +610,9 @@ class MainWindow(QMainWindow):
         self.adapter_combo.blockSignals(False)
 
     def _on_adapter_changed(self, _index: int) -> None:
+        previous = (self.settings.adapter or "").strip()
         adapter = str(self.adapter_combo.currentData() or "")
-        if adapter == (self.settings.adapter or "").strip():
+        if adapter == previous:
             return
         self.settings.adapter = adapter
         self.settings.save()
@@ -622,6 +627,25 @@ class MainWindow(QMainWindow):
             elif adapter:
                 self.statusBar().showMessage(f"Traffic is bound to {adapter}.", 4000)
         self._refresh_adapter()
+        self._binding_changed(previous)
+
+    def _binding_changed(self, previous: str) -> None:
+        """Stop running jobs when the adapter they were bound to changed.
+
+        Sockets that are already open keep their binding, but every new
+        connection would use the new adapter – or, with none selected, the
+        default route. Pausing first means no job can dial out over a route the
+        user did not pick; pressing Start re-binds and continues.
+        """
+        if (self.settings.adapter or "").strip() == (previous or "").strip():
+            return
+        running = [job for job in self.engine.jobs.values()
+                   if job.status in ("downloading", "resolving", "queued", "retrying")]
+        if not running:
+            return
+        self.engine.pause_all()
+        self.statusBar().showMessage(
+            "Network adapter changed – downloads paused. Press Start to continue.", 8000)
 
     def _refresh_adapter(self) -> None:
         """Show which adapter the app is pinned to (and whether it is up)."""
@@ -704,6 +728,58 @@ class MainWindow(QMainWindow):
             f"Retry failed ({len(failed)})" if failed else "Retry failed")
 
     # -- Shutdown -----------------------------------------------------------
+    # -- Shutdown -----------------------------------------------------------
+    def _on_all_finished(self) -> None:
+        """Every file is done – power the machine off if the user asked for it."""
+        if self._closing or self._shutdown_pending:
+            return
+        if not self.settings.shutdown_when_done or not self.engine.jobs:
+            return
+        self._shutdown_pending = True
+        try:
+            self._ask_shutdown()
+        finally:
+            self._shutdown_pending = False
+
+    def _ask_shutdown(self) -> None:
+        """Countdown with a cancel button, then hand over to the system."""
+        box = QMessageBox(self)
+        box.setWindowTitle("All downloads finished")
+        box.setIcon(QMessageBox.Icon.Information)
+        keep = box.addButton("Keep the PC on", QMessageBox.ButtonRole.RejectRole)
+        box.addButton("Shut down now", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        remaining = {"seconds": power.DELAY_SECONDS}
+
+        def text() -> str:
+            return ("Every download in the list is finished.\n\n"
+                    f"The computer shuts down in {remaining['seconds']} s.")
+
+        def tick() -> None:
+            remaining["seconds"] -= 1
+            if remaining["seconds"] <= 0:
+                timer.stop()
+                box.done(int(QMessageBox.DialogCode.Accepted))
+                return
+            box.setText(text())
+
+        timer = QTimer(box)
+        timer.timeout.connect(tick)
+        timer.start(1000)
+        box.setText(text())
+        box.exec()
+        timer.stop()
+        if box.clickedButton() is keep:
+            self.statusBar().showMessage("Shutdown cancelled.", 5000)
+            return
+        try:
+            used = power.shutdown()
+        except RuntimeError as error:
+            QMessageBox.warning(self, "Could not shut down", str(error))
+            return
+        self.statusBar().showMessage(f"Shutting the computer down ({used}) …", 8000)
+
     def closeEvent(self, event) -> None:
         self._closing = True
         try:

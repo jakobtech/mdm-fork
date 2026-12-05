@@ -115,6 +115,7 @@ class TurnstileSolver:
         self._loop_thread = None
         self._browser = None
         self._tab = None
+        self._proxy: str | None = None
         self._browser_lock = None
         self._user_agent = None
         self._cookies = None
@@ -155,14 +156,23 @@ class TurnstileSolver:
                 logger.warning("Solver: could not shut the browser down cleanly: %s", e)
             self._browser = None
             self._tab = None
+            self._proxy = None
 
     async def _ensure_browser(self) -> None:
-        if self._browser is not None:
-            return
         if nodriver is None:
             raise SolverUnavailable(
                 "The captcha solver needs the 'nodriver' package. "
                 "Please run 'pip install -r requirements.txt'.")
+        # Resolve the tunnel first: if the adapter is gone this raises, so no
+        # browser is ever started without the binding in place.
+        proxy = network.proxy_url()
+        if self._browser is not None:
+            if self._proxy == proxy:
+                return
+            # The binding changed while the browser was open. It would keep
+            # using the old proxy – or, worse, none at all – so start over.
+            logger.info("Solver: the adapter changed, restarting the browser")
+            await self._close_browser()
         candidates = find_browsers()
         if not candidates:
             raise SolverUnavailable(
@@ -178,7 +188,7 @@ class TurnstileSolver:
                     browser_executable_path=browser_path,
                     user_data_dir=self._profile_dir,
                     sandbox=False,
-                    browser_args=self._browser_args(),
+                    browser_args=self._browser_args(proxy),
                 )
                 self._tab = await self._browser.get("about:blank")
                 await self._tab.send(cdp.page.add_script_to_evaluate_on_new_document(
@@ -210,20 +220,28 @@ class TurnstileSolver:
                         }).observe(document, {childList: true, subtree: true});
                     })();"""
                 ))
+                self._proxy = proxy
                 logger.info("Solver: browser ready, popups blocked")
                 return
             except Exception as e:
                 last_err = e
                 logger.warning("Solver: %s failed to start: %s", browser_path, e)
                 self._browser = None
+                self._proxy = None
         raise SolverUnavailable(f"Could not start any browser. Last error: {last_err}")
 
-    def _browser_args(self) -> list[str]:
+    def _browser_args(self, proxy: str | None = None) -> list[str]:
         """Chrome flags; with a bound adapter all traffic goes through it."""
+        if proxy is None:
+            proxy = network.proxy_url()
         args = [
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-restore-session-state",
+            # No lookups or background requests of Chrome's own: they would
+            # not go through the tunnel.
+            "--disable-background-networking",
+            "--dns-prefetch-disable",
             "--window-size=500,550",
             "--window-position=50,50" if self.show_window
             else "--window-position=-32000,-32000",
@@ -231,10 +249,10 @@ class TurnstileSolver:
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
         ]
-        proxy = network.proxy_url()
         if proxy:
             # Chrome cannot bind a socket itself, so the local tunnel does it.
-            # QUIC and non-proxied WebRTC would bypass the proxy.
+            # QUIC, WebRTC over UDP and every other direct path would bypass
+            # the proxy, so they are switched off.
             args += [
                 f"--proxy-server={proxy}",
                 "--disable-quic",

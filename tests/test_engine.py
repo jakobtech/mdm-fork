@@ -278,6 +278,44 @@ def test_retry_on_error_keeps_trying():
         assert job.status in ("paused", "retrying", "queued"), job.status
 
 
+def test_all_finished_signal():
+    """The window is told once when the whole list is really done."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(download_dir=tmp, max_parallel=2, require_adapter=False)
+            manager = DownloadManager(settings)
+            fired = []
+            manager.all_finished.connect(lambda: fired.append(1))
+            manager.add_batch([base + "/Game.part01.bin", base + "/Game.part02.bin"],
+                              tmp, "Finished", False)
+            manager.start_all()
+            assert _wait_until(lambda: len(fired) == 1), fired
+            assert all(manager.jobs[i].status == "done" for i in manager.order), \
+                [manager.jobs[i].status for i in manager.order]
+            time.sleep(0.6)  # the same list must not report twice
+            assert len(fired) == 1, fired
+            manager.shutdown()
+
+            # A list with a failed part is not finished – the PC stays on.
+            settings2 = Settings(download_dir=tmp, require_adapter=False)
+            manager2 = DownloadManager(settings2)
+            fired2 = []
+            manager2.all_finished.connect(lambda: fired2.append(1))
+            manager2.add_batch([base + "/Game.part01.bin"], tmp, "Ok", False)
+            manager2.add_batch([base + "/Gone.part01.bin"], tmp, "Broken", False)
+            manager2.start_all()
+            assert _wait_until(lambda: all(
+                manager2.jobs[i].status in ("done", "error") for i in manager2.order))
+            time.sleep(0.4)
+            assert fired2 == [], fired2
+            manager2.shutdown()
+    finally:
+        server.shutdown()
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     failed = 0
