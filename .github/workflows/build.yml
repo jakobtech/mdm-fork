@@ -14,10 +14,13 @@ jobs:
           python-version: "3.12"
       - name: Dependencies
         run: pip install -r requirements.txt pyinstaller
+      - name: Icon
+        run: python make_icon.py
       - name: Build EXE
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name Vireo --collect-all nodriver --collect-all curl_cffi main.py
+          --name Vireo --icon docs/logo.ico
+          --collect-all nodriver --collect-all curl_cffi main.py
       - uses: actions/upload-artifact@v4
         with:
           name: Vireo-Windows

@@ -4,5 +4,6 @@ __pycache__/
 build/
 dist/
 *.spec
+docs/logo.ico
 .ref-SilverSpoon/
 .DS_Store

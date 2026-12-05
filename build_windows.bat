@@ -10,8 +10,11 @@ call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller || goto :error
 
+python make_icon.py || goto :error
+
 pyinstaller --noconfirm --clean --onefile --windowed ^
     --name "Vireo" ^
+    --icon "docs\logo.ico" ^
     --collect-all nodriver ^
     --collect-all curl_cffi ^
     main.py || goto :error
