@@ -19,7 +19,7 @@ env:
     * **Vireo.exe** - Windows (x64), just run it. Chrome or Edge must be installed for the captcha solver; plain downloads work without it.
     * **Vireo-linux** - Linux (x86_64), then `chmod +x Vireo-linux` and start it. Chromium or Google Chrome must be installed for the captcha solver.
     * The binaries are not code-signed, so Windows SmartScreen may ask you to confirm the first start (More info -> Run anyway).
-    * Settings and the queue live in %APPDATA%\\Vireo on Windows and ~/.config/vireo on Linux.
+    * Settings and the queue live in %APPDATA%\Vireo on Windows and ~/.config/vireo on Linux.
 
     Only download content you have the rights to.
 
@@ -78,6 +78,7 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
