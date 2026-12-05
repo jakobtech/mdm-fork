@@ -61,6 +61,8 @@ class Job:
     hash_algo: str = ""
     hash: str = ""
     skip_existing: bool = False
+    attempts: int = 0
+    retry_timer: threading.Timer | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
     _last_emit: float = 0.0
@@ -87,10 +89,17 @@ class Job:
         }
 
 
+def _cancel_retry(job: Job) -> None:
+    """Drop a pending automatic retry so it cannot start a removed job."""
+    if job.retry_timer is not None:
+        job.retry_timer.cancel()
+        job.retry_timer = None
+
+
 class DownloadManager(QObject):
     job_added = pyqtSignal(str)
     job_updated = pyqtSignal(str)
-    job_removed = pyqtSignal(str)
+    jobs_removed = pyqtSignal(list)
     log = pyqtSignal(str)
     solver_state = pyqtSignal(str)
     _wake = pyqtSignal()
@@ -159,7 +168,7 @@ class DownloadManager(QObject):
                 )
             except (KeyError, TypeError, ValueError):
                 continue
-            if job.status in ACTIVE_STATES:
+            if job.status in ACTIVE_STATES or job.status == "retrying":
                 job.status = "paused"
             with self._lock:
                 self.jobs[job.id] = job
@@ -253,8 +262,10 @@ class DownloadManager(QObject):
 
             if ok:
                 self._verify(job)
-                if job.status != "error":
+                if job.status == "downloading":
                     job.status = "done"
+                    job.error = ""
+                    job.attempts = 0
                     job.downloaded = job.size or (os.path.getsize(job.dest) if os.path.exists(job.dest) else 0)
                     note = " – checksum ok" if job.hash and job.expected else ""
                     self.log.emit(f"Done: {job.filename}{note}")
@@ -264,10 +275,7 @@ class DownloadManager(QObject):
             if job.stop.is_set():
                 job.status = "paused"
             else:
-                job.status = "error"
-                job.error = str(e)
-                job.detail = str(e)
-                self.log.emit(f"Error on {job.filename}: {e}")
+                self._fail(job, str(e))
         finally:
             job.speed = 0.0
             job._samples = []
@@ -364,11 +372,47 @@ class DownloadManager(QObject):
             return
         self._fail(job, problem)
 
-    def _fail(self, job: Job, message: str) -> None:
+    def _fail(self, job: Job, message: str) -> bool:
+        """Record a failure – or queue the job again (Retry on Error).
+
+        Returns ``True`` when the job was put back into the queue instead of
+        ending in the error state.
+        """
+        if self._retry_later(job, message):
+            return True
         job.status = "error"
         job.error = message
         job.detail = message
         self.log.emit(f"Error on {job.filename}: {message}")
+        return False
+
+    def _retry_later(self, job: Job, message: str) -> bool:
+        """Wait a little, then try the same file again – until it works."""
+        if not self.settings.retry_on_error or job.stop.is_set():
+            return False
+        job.attempts += 1
+        delay = min(60, 5 * job.attempts)
+        job.status = "retrying"
+        job.error = message
+        job.detail = f"{message} – retrying in {delay}s"
+        self.log.emit(f"{job.filename}: {message} – retrying in {delay}s")
+        _cancel_retry(job)
+        timer = threading.Timer(delay, self._requeue, args=(job.id,))
+        timer.daemon = True
+        job.retry_timer = timer
+        timer.start()
+        return True
+
+    def _requeue(self, job_id: str) -> None:
+        """Timer callback of a retry: put the job back into the queue."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job is None or job.status != "retrying" or job.stop.is_set():
+                return
+            job.retry_timer = None
+            job.status = "queued"
+        self.job_updated.emit(job_id)
+        self._wake.emit()
 
     def _resolve(self, job: Job) -> tuple[str, dict]:
         if job.kind == "resolver":
@@ -445,7 +489,8 @@ class DownloadManager(QObject):
         self._paused_all = False
         with self._lock:
             for job in self.jobs.values():
-                if job.status == "paused":
+                if job.status in ("paused", "retrying"):
+                    _cancel_retry(job)
                     job.status = "queued"
                     job.stop.clear()
         for job_id in list(self.order):
@@ -456,7 +501,8 @@ class DownloadManager(QObject):
         self._paused_all = True
         with self._lock:
             for job in self.jobs.values():
-                if job.status in ACTIVE_STATES or job.status == "queued":
+                if job.status in ACTIVE_STATES or job.status in ("queued", "retrying"):
+                    _cancel_retry(job)
                     job.stop.set()
                     job.status = "paused"
                     job.speed = 0.0
@@ -467,7 +513,8 @@ class DownloadManager(QObject):
         job = self.jobs.get(job_id)
         if not job:
             return
-        if job.status in ACTIVE_STATES or job.status == "queued":
+        if job.status in ACTIVE_STATES or job.status in ("queued", "retrying"):
+            _cancel_retry(job)
             job.stop.set()
             job.status = "paused"
             job.speed = 0.0
@@ -501,7 +548,9 @@ class DownloadManager(QObject):
     @staticmethod
     def _reset_for_retry(job: Job) -> None:
         """Clear the failed attempt; a complete but broken file is dropped."""
+        _cancel_retry(job)
         job.stop.clear()
+        job.attempts = 0
         try:
             complete = bool(job.size) and os.path.getsize(job.dest) >= job.size
         except OSError:
@@ -519,22 +568,32 @@ class DownloadManager(QObject):
         job._samples = []
         job.status = "queued"
 
-    def remove(self, job_id: str, delete_files: bool = False) -> None:
-        job = self.jobs.get(job_id)
-        if not job:
-            return
-        job.stop.set()
-        if delete_files:
-            for path in (job.dest, job.dest + ".segments.json"):
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+    def remove_many(self, job_ids: list[str], delete_files: bool = False) -> list[str]:
+        """Remove several jobs in one go; the window rebuilds only once."""
+        removed: list[Job] = []
         with self._lock:
-            self.jobs.pop(job_id, None)
-            if job_id in self.order:
-                self.order.remove(job_id)
-        self.job_removed.emit(job_id)
+            for job_id in job_ids:
+                job = self.jobs.pop(job_id, None)
+                if job is None:
+                    continue
+                if job_id in self.order:
+                    self.order.remove(job_id)
+                removed.append(job)
+        for job in removed:
+            _cancel_retry(job)
+            job.stop.set()
+            if delete_files:
+                for path in (job.dest, job.dest + ".segments.json"):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+        if removed:
+            self.jobs_removed.emit([job.id for job in removed])
+        return [job.id for job in removed]
+
+    def remove(self, job_id: str, delete_files: bool = False) -> None:
+        self.remove_many([job_id], delete_files)
 
     def total_speed(self) -> float:
         with self._lock:
@@ -545,6 +604,7 @@ class DownloadManager(QObject):
         with self._lock:
             jobs = list(self.jobs.values())
         for job in jobs:
+            _cancel_retry(job)
             job.stop.set()
         for job in jobs:
             if job.thread is not None and job.thread.is_alive():

@@ -37,6 +37,7 @@ class Settings:
     skip_existing: bool = False
     adapter: str = ""
     require_adapter: bool = True
+    retry_on_error: bool = False
 
     @classmethod
     def load(cls) -> "Settings":

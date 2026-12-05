@@ -22,23 +22,25 @@
 - **One link or a hundred** – paste a single link or a whole list, one per line; the folder name is derived from the file names.
 - **Captcha solved for you** – Turnstile is cleared in a hidden Chrome; the window only shows up if a click is needed.
 - **Segmented and fast** – up to 16 connections per file, several downloads in parallel.
-- **In control** – pause, resume and remove work for a selection or for everything, with live progress, speed and host.
+- **One row per game** – a batch shows up as a single row with its own total size and overall progress. Open it to see the single parts; new batches start collapsed.
+- **In control** – pause, resume and remove work for a part, a whole game or everything at once. Selecting a game and hitting **Remove** clears all of its parts in one step instead of one by one.
 - **Verified** – every finished file is checked for the right size and gets a SHA-256. Paste the checksums from the release page and a mismatch is reported as an error (with **Copy SHA-256** in the context menu). Files that are already in the folder are checked the same way and only skipped when they pass.
 - **Locked to your adapter** – the adapter dropdown sits right in the toolbar. It is on the safe side by default: without a selected adapter **nothing is downloaded at all**, and if the chosen adapter disappears every transfer stops instead of falling back to the default route – no IP leak.
 - **Retry failed** – the button at the bottom queues every file that ended in an error again and downloads it once more.
+- **Retry on error** – switch it on in the settings and a failed file is queued again by itself: the pause starts at 5 s, grows to 60 s and it keeps trying until the download works.
 
 ## Screenshots
 
 <p align="center">
   <img src="docs/screenshot-main.png" alt="Main window with a running batch" width="880">
   <br>
-  <sub><b>Main window</b> – downloads, groups and folders, with progress, speed, status and host. The adapter sits in the toolbar; the footer retries failed files.</sub>
+  <sub><b>Main window</b> – one row per game, its parts opened up underneath, each with progress, speed, status and host. The adapter sits in the toolbar; the footer retries failed files.</sub>
 </p>
 
 | Add links | Settings |
 |:--:|:--:|
 | <img src="docs/screenshot-add.png" alt="Add links dialog" width="420"> | <img src="docs/screenshot-settings.png" alt="Settings dialog" width="330"> |
-| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, captcha timeout, the adapter and the adapter lock.</sub> |
+| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, captcha timeout, retry on error, the adapter and the adapter lock.</sub> |
 
 ## Adapter lock
 
@@ -97,7 +99,8 @@ python main.py
    paste those lines into the same box (`sha256:…` or `sha256sum` output) – each file is
    compared against them once it is downloaded.
 2. Pick the target folder and confirm.
-3. Hit **Start**. Downloads land in `<target folder>/<folder name>`.
+3. Hit **Start**. Downloads land in `<target folder>/<folder name>`. Each batch is one row –
+   click it to open its parts.
 
 ## Tests
 

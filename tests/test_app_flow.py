@@ -107,7 +107,11 @@ def test_dialog_batch_download_and_filters(app, base):
         urls, base_dir, folder, skip = dialog.values()
         window.engine.add_batch(urls, base_dir, folder, skip)
         app.processEvents()
-        assert window.table.rowCount() == 3, window.table.rowCount()
+        group = window.tree.topLevelItem(0)
+        assert window.tree.topLevelItemCount() == 1, window.tree.topLevelItemCount()
+        assert group.childCount() == 3, group.childCount()
+        assert group.text(0) == "Alpha"
+        assert group.isExpanded() is False, "the parts start collapsed"
         assert window.groups.count() == 1
         assert "Alpha  (3)" in window.groups.item(0).text()
 
@@ -122,21 +126,25 @@ def test_dialog_batch_download_and_filters(app, base):
             with open(path, "rb") as handle:
                 assert handle.read() == payload, f"content of {name} differs"
 
-        rows = {window.table.item(r, 0).text(): window.table.item(r, 5).text() for r in range(3)}
+        group = window.tree.topLevelItem(0)
+        rows = {group.child(r).text(0): group.child(r).text(5) for r in range(3)}
         assert all(status == "Done" for status in rows.values()), rows
-        assert window.table.item(0, 2).text().endswith("MB"), window.table.item(0, 2).text()
+        assert group.child(0).text(2).endswith("MB"), group.child(0).text(2)
+        assert group.text(5) == "3 done", group.text(5)
 
-        # Filters: "Completed" shows everything, "Active" shows nothing.
+        # Filters: "Completed" shows everything, "Active" hides the whole game.
         window.filters.setCurrentRow(3)
         app.processEvents()
-        assert all(not window.table.isRowHidden(r) for r in range(3))
+        assert all(not group.child(r).isHidden() for r in range(3))
+        assert not group.isHidden()
         window.filters.setCurrentRow(1)
         app.processEvents()
-        assert all(window.table.isRowHidden(r) for r in range(3))
+        assert all(group.child(r).isHidden() for r in range(3))
+        assert group.isHidden(), "a game without visible parts is hidden too"
         # Group filter
         window.groups.setCurrentRow(0)
         app.processEvents()
-        assert all(not window.table.isRowHidden(r) for r in range(3))
+        assert all(not group.child(r).isHidden() for r in range(3))
     finally:
         window.close()
         app.processEvents()
@@ -152,18 +160,18 @@ def test_pause_resume_remove(app, base):
         urls = [base + "/dl/Alpha.part01.rar"]
         window.engine.add_batch(urls, settings.download_dir, "Pause", False)
         job_id = window.engine.order[0]
-        window.table.selectRow(0)
+        window.tree.topLevelItem(0).child(0).setSelected(True)
         window._pause()
         app.processEvents()
         assert window.engine.jobs[job_id].status == "paused"
         window._start()
         assert _wait(app, lambda: window.engine.jobs[job_id].status == "done"), \
             window.engine.jobs[job_id].status
-        assert window.table.item(0, 5).text() == "Done"
+        assert window.tree.topLevelItem(0).child(0).text(5) == "Done"
 
         window.engine.remove(job_id)
         app.processEvents()
-        assert window.table.rowCount() == 0
+        assert window.tree.topLevelItemCount() == 0
         assert window.groups.count() == 0
     finally:
         window.close()
@@ -183,8 +191,8 @@ def test_error_status(app, base):
         job = window.engine.jobs[job_id]
         assert job.status == "error", job.status
         assert job.error, "no error message"
-        assert window.table.item(0, 5).text() == "Error"
-        assert job.error in window.table.item(0, 5).toolTip()
+        assert window.tree.topLevelItem(0).child(0).text(5) == "Error"
+        assert job.error in window.tree.topLevelItem(0).child(0).toolTip(5)
 
         # The footer offers to fetch the failed file again.
         window._tick()
@@ -204,10 +212,12 @@ def test_settings_and_queue_persistence(app, base):
     dialog.max_parallel.setValue(2)
     dialog.timeout.setValue(33)
     dialog.show_window.setChecked(True)
+    dialog.retry_check.setChecked(True)
     dialog._save()
     reloaded = Settings.load()
     assert (reloaded.connections, reloaded.max_parallel, reloaded.solver_timeout) == (7, 2, 33)
     assert reloaded.show_solver_window is True
+    assert reloaded.retry_on_error is True
     assert reloaded.require_adapter is True, "the adapter lock must stay on by default"
 
     manager = DownloadManager(reloaded)
@@ -219,8 +229,9 @@ def test_settings_and_queue_persistence(app, base):
     assert len(load_queue()) == 2
     window = MainWindow(Settings.load())
     try:
-        assert window.table.rowCount() == 2, window.table.rowCount()
-        assert window.table.item(0, 1).text() == "Restored"
+        assert window.tree.topLevelItemCount() == 1
+        assert window.tree.topLevelItem(0).childCount() == 2
+        assert window.tree.topLevelItem(0).text(0) == "Restored"
         assert window.engine.jobs[window.engine.order[0]].status == "queued"
     finally:
         window.close()
@@ -236,7 +247,9 @@ def test_many_links_and_bad_names(app, base):
         urls += [base + "/dl/Big:Game?*.part01.rar", base + "/dl/Big:Game?*.part02.rar"]
         window.engine.add_batch(urls, settings.download_dir, "Many", False)
         app.processEvents()
-        names = [window.table.item(r, 0).text() for r in range(window.table.rowCount())]
+        group = window.tree.topLevelItem(0)
+        assert window.tree.topLevelItemCount() == 1
+        names = [group.child(r).text(0) for r in range(group.childCount())]
         assert len(names) == 5, names
         assert len(set(names)) == 5, names
         assert all("?" not in n and ":" not in n and "*" not in n for n in names), names
@@ -262,6 +275,44 @@ def test_folder_collision(app):
     assert batch.group_name_for(["https://x/a#Spiel.part01.rar"]) == "Spiel"
 
 
+def test_remove_whole_group_at_once(app, base):
+    """One row per game: choosing it and removing clears every part at once."""
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"), require_adapter=False)
+    window = MainWindow(settings)
+    try:
+        window.engine.add_batch(
+            [base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],
+            settings.download_dir, "Alpha", False)
+        app.processEvents()
+        group = window.tree.topLevelItem(0)
+        assert group.childCount() == 2, group.childCount()
+        assert group.isExpanded() is False, "parts start collapsed"
+
+        # Opening a game is remembered when the tree is rebuilt.
+        group.setExpanded(True)
+        window._rebuild_table()
+        app.processEvents()
+        group = window.tree.topLevelItem(0)
+        assert group.isExpanded() is True
+
+        # The selection of a game stands for all of its parts.
+        group.setSelected(True)
+        ids = window._selected_ids()
+        assert len(ids) == 2, ids
+
+        signals = []
+        window.engine.jobs_removed.connect(signals.append)
+        window.engine.remove_many(ids)
+        app.processEvents()
+        assert window.tree.topLevelItemCount() == 0
+        assert window.groups.count() == 0
+        assert len(signals) == 1, signals
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -276,6 +327,7 @@ def main() -> int:
         ("Error status", lambda: test_error_status(app, base)),
         ("Settings + queue", lambda: test_settings_and_queue_persistence(app, base)),
         ("Many links + filenames", lambda: test_many_links_and_bad_names(app, base)),
+        ("Remove a whole game at once", lambda: test_remove_whole_group_at_once(app, base)),
         ("Folder collision", lambda: test_folder_collision(app)),
     ]
     failed = 0

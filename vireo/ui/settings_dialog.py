@@ -84,6 +84,14 @@ class SettingsDialog(QDialog):
             "there is no silent fallback to the default route.")
         root.addWidget(self.require_check)
 
+        self.retry_check = QCheckBox("Retry on error – keep trying until the download works")
+        self.retry_check.setChecked(settings.retry_on_error)
+        self.retry_check.setToolTip(
+            "A failed file is queued again on its own instead of waiting for the "
+            "“Retry failed” button. The pause between attempts starts at 5 s and "
+            "grows to 60 s; the file is tried again until it downloads.")
+        root.addWidget(self.retry_check)
+
         self.show_window = QCheckBox("Show solver browser window from the start")
         self.show_window.setChecked(settings.show_solver_window)
         root.addWidget(self.show_window)
@@ -188,6 +196,7 @@ class SettingsDialog(QDialog):
         self.settings.show_solver_window = self.show_window.isChecked()
         self.settings.adapter = self._adapter_value()
         self.settings.require_adapter = self.require_check.isChecked()
+        self.settings.retry_on_error = self.retry_check.isChecked()
         self.settings.save()
         try:
             network.configure(self.settings.adapter)

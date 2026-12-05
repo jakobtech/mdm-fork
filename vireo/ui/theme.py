@@ -32,6 +32,11 @@ _ARROW_DOWN = _write_icon(
     '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="5" viewBox="0 0 8 5">'
     '<path fill="#c6ccd8" d="M0 0h8L4 5z"/></svg>',
 )
+_ARROW_RIGHT = _write_icon(
+    "arrow-right.svg",
+    '<svg xmlns="http://www.w3.org/2000/svg" width="5" height="8" viewBox="0 0 5 8">'
+    '<path fill="#c6ccd8" d="M0 0l5 4-5 4z"/></svg>',
+)
 
 STYLESHEET = ("""
 * {
@@ -62,11 +67,15 @@ QToolButton:pressed { background: #2f343f; }
 QToolButton#primary { background: #2f6fed; border-color: #2f6fed; color: #ffffff; font-weight: 600; }
 QToolButton#primary:hover { background: #3d7bf5; }
 
-QTableWidget {
-    background: #16171b; border: none; gridline-color: #22252c;
+QTreeWidget {
+    background: #16171b; border: none; outline: 0;
     selection-background-color: #22304a; selection-color: #ffffff;
 }
-QTableWidget::item { border-bottom: 1px solid #202329; padding: 4px 6px; }
+QTreeWidget::item { border-bottom: 1px solid #202329; padding: 9px 4px; }
+QTreeWidget::item:selected { background: #22304a; color: #ffffff; }
+QTreeWidget::branch { background: transparent; }
+QTreeWidget::branch:has-children:closed { image: url("@ARROW_RIGHT@"); }
+QTreeWidget::branch:has-children:open { image: url("@ARROW_DOWN@"); }
 QHeaderView::section {
     background: #1b1d23; color: #8f97a5; border: none;
     border-bottom: 1px solid #2a2d35; padding: 9px 6px;
@@ -140,4 +149,5 @@ QScrollBar::handle:vertical:hover { background: #414859; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 QScrollBar:horizontal { background: #16171b; height: 10px; }
 QScrollBar::handle:horizontal { background: #333845; border-radius: 5px; min-width: 30px; }
-""").replace("@ARROW_UP@", _ARROW_UP).replace("@ARROW_DOWN@", _ARROW_DOWN)
+""").replace("@ARROW_UP@", _ARROW_UP).replace("@ARROW_DOWN@", _ARROW_DOWN) \
+    .replace("@ARROW_RIGHT@", _ARROW_RIGHT)

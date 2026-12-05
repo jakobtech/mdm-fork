@@ -9,7 +9,7 @@ from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
-    QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QToolButton,
+    QPushButton, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -22,6 +22,7 @@ from .settings_dialog import SettingsDialog
 
 STATUS_LABELS = {
     "queued": "Queued",
+    "retrying": "Retrying",
     "resolving": "Resolving",
     "downloading": "Downloading",
     "paused": "Paused",
@@ -32,6 +33,7 @@ STATUS_LABELS = {
 
 STATUS_COLORS = {
     "queued": "#9aa1ad",
+    "retrying": "#f59e0b",
     "resolving": "#f59e0b",
     "downloading": "#3d7bf5",
     "paused": "#f59e0b",
@@ -66,8 +68,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.engine = DownloadManager(settings, self)
-        self._rows: dict[str, int] = {}
+        self._items: dict[str, QTreeWidgetItem] = {}
+        self._groups: dict[str, QTreeWidgetItem] = {}
         self._bars: dict[str, QProgressBar] = {}
+        self._group_bars: dict[str, QProgressBar] = {}
+        self._expanded: set[str] = set()
         self._filter = ("all", None)
         self._closing = False
 
@@ -154,22 +159,25 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(self.groups)
         splitter.addWidget(side)
 
-        self.table = QTableWidget(0, len(self.COLUMNS))
-        self.table.setHorizontalHeaderLabels(self.COLUMNS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.table.verticalHeader().setDefaultSectionSize(44)
+        # One row per game; its parts sit inside and only show when it is opened.
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(len(self.COLUMNS))
+        self.tree.setHeaderLabels(self.COLUMNS)
+        self.tree.setRootIsDecorated(True)
+        self.tree.setIndentation(18)
+        self.tree.setAnimated(True)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
-        header_view = self.table.horizontalHeader()
+        header_view = self.tree.header()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for index, width in ((1, 150), (2, 95), (3, 170), (4, 100), (5, 120), (6, 130)):
+        for index, width in ((1, 120), (2, 90), (3, 165), (4, 95), (5, 135), (6, 125)):
             header_view.setSectionResizeMode(index, QHeaderView.ResizeMode.Fixed)
-            self.table.setColumnWidth(index, width)
-        splitter.addWidget(self.table)
+            self.tree.setColumnWidth(index, width)
+        splitter.addWidget(self.tree)
         splitter.setSizes([205, 975])
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
@@ -215,71 +223,166 @@ class MainWindow(QMainWindow):
     def _connect(self) -> None:
         self.engine.job_added.connect(self._on_job_added)
         self.engine.job_updated.connect(self._on_job_updated)
-        self.engine.job_removed.connect(self._on_job_removed)
+        self.engine.jobs_removed.connect(self._on_jobs_removed)
         self.engine.solver_state.connect(self.solver_label.setText)
         self.engine.log.connect(self.log_label.setText)
 
         self.filters.currentRowChanged.connect(self._on_filter_changed)
         self.groups.currentRowChanged.connect(self._on_filter_changed)
-        self.table.customContextMenuRequested.connect(self._context_menu)
-        self.table.itemDoubleClicked.connect(lambda *_: self._open_folder())
+        self.tree.customContextMenuRequested.connect(self._context_menu)
+        self.tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self.tree.itemExpanded.connect(self._on_group_expanded)
+        self.tree.itemCollapsed.connect(self._on_group_collapsed)
         self.adapter_combo.currentIndexChanged.connect(self._on_adapter_changed)
 
-    # -- Table --------------------------------------------------------------
+    # -- Tree ---------------------------------------------------------------
     def _rebuild_table(self) -> None:
-        self.table.setRowCount(0)
-        self._rows.clear()
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        self._items.clear()
+        self._groups.clear()
         self._bars.clear()
+        self._group_bars.clear()
         for job_id in list(self.engine.order):
             job = self.engine.jobs.get(job_id)
             if job is not None:
                 self._add_row(job)
+        for name, item in self._groups.items():
+            item.setExpanded(name in self._expanded)
+        self.tree.blockSignals(False)
+        for name in self._groups:
+            self._update_group(name)
+        self._apply_filter()
+
+    def _group_item(self, name: str) -> QTreeWidgetItem:
+        """The row of a game – created the first time one of its parts arrives."""
+        item = self._groups.get(name)
+        if item is not None:
+            return item
+        item = QTreeWidgetItem([name])
+        font = item.font(0)
+        font.setBold(True)
+        item.setFont(0, font)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        self.tree.addTopLevelItem(item)
+        bar = QProgressBar()
+        bar.setRange(0, 1000)
+        bar.setValue(0)
+        bar.setFormat("0 %")
+        bar.setTextVisible(True)
+        bar.setFixedHeight(18)
+        self.tree.setItemWidget(item, 3, bar)
+        self._group_bars[name] = bar
+        self._groups[name] = item
+        item.setExpanded(name in self._expanded)
+        return item
 
     def _add_row(self, job: Job) -> None:
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        self._rows[job.id] = row
-
-        name = QTableWidgetItem(job.filename)
-        name.setToolTip(self._job_tooltip(job))
-        self.table.setItem(row, 0, name)
-        self.table.setItem(row, 1, QTableWidgetItem(job.group))
-        self.table.setItem(row, 2, QTableWidgetItem("…"))
+        parent = self._group_item(job.group)
+        item = QTreeWidgetItem(["", "", "", "", "", "", ""])
+        item.setData(0, Qt.ItemDataRole.UserRole, job.id)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        parent.addChild(item)
+        self._items[job.id] = item
 
         bar = QProgressBar()
         bar.setRange(0, 1000)
         bar.setValue(0)
         bar.setFormat("0 %")
         bar.setTextVisible(True)
-        self.table.setCellWidget(row, 3, bar)
+        bar.setFixedHeight(18)
+        self.tree.setItemWidget(item, 3, bar)
         self._bars[job.id] = bar
+        self._fill_job_item(job, item)
 
-        self.table.setItem(row, 4, QTableWidgetItem("–"))
-        self.table.setItem(row, 5, QTableWidgetItem(""))
-        self.table.setItem(row, 6, QTableWidgetItem(job.host))
-        self._update_row(job)
-
-    def _update_row(self, job: Job) -> None:
-        row = self._rows.get(job.id)
-        if row is None or row >= self.table.rowCount():
-            self._rebuild_table()
-            return
-        self.table.item(row, 0).setText(job.filename)
-        self.table.item(row, 0).setToolTip(self._job_tooltip(job))
-        self.table.item(row, 1).setText(job.group)
-        self.table.item(row, 2).setText(human_size(job.size))
+    def _fill_job_item(self, job: Job, item: QTreeWidgetItem) -> None:
+        item.setText(0, job.filename)
+        item.setToolTip(0, self._job_tooltip(job))
+        item.setText(1, job.group)
+        item.setText(2, human_size(job.size))
         bar = self._bars.get(job.id)
         if bar is not None:
             bar.setValue(int(job.progress * 10))
             bar.setFormat(f"{job.progress:.0f} %")
-        self.table.item(row, 4).setText(
-            f"{human_size(job.speed)}/s" if job.speed > 1024 else "–")
-        status = self.table.item(row, 5)
-        status.setText(STATUS_LABELS.get(job.status, job.status))
-        status.setForeground(QColor(STATUS_COLORS.get(job.status, "#9aa1ad")))
-        status.setToolTip(job.detail or job.error or "")
-        self.table.item(row, 6).setText(job.host)
-        self._apply_row_filter(job, row)
+        item.setText(4, f"{human_size(job.speed)}/s" if job.speed > 1024 else "–")
+        item.setText(5, STATUS_LABELS.get(job.status, job.status))
+        item.setForeground(5, QColor(STATUS_COLORS.get(job.status, "#9aa1ad")))
+        item.setToolTip(5, job.detail or job.error or "")
+        item.setText(6, job.host)
+
+    def _update_row(self, job: Job) -> None:
+        item = self._items.get(job.id)
+        if item is None:
+            self._rebuild_table()
+            return
+        self._fill_job_item(job, item)
+        self._apply_row_filter(job, item)
+        self._update_group(job.group)
+
+    def _update_group(self, name: str) -> None:
+        """Summary row of a game: parts, total size, overall progress and state."""
+        item = self._groups.get(name)
+        if item is None:
+            return
+        jobs = [self.engine.jobs[job_id] for job_id in self.engine.order
+                if job_id in self._items and self.engine.jobs[job_id].group == name]
+        if not jobs:
+            return
+        total = sum(job.size for job in jobs)
+        if total:
+            percent = min(100.0, sum(min(job.downloaded, job.size or 0) for job in jobs)
+                          * 100.0 / total)
+        else:
+            percent = sum(job.progress for job in jobs) / len(jobs)
+        bar = self._group_bars.get(name)
+        if bar is not None:
+            bar.setValue(int(percent * 10))
+            bar.setFormat(f"{percent:.0f} %")
+        item.setText(1, "1 part" if len(jobs) == 1 else f"{len(jobs)} parts")
+        item.setText(2, human_size(total) if total else "–")
+        speed = sum(job.speed for job in jobs)
+        item.setText(4, f"{human_size(speed)}/s" if speed > 1024 else "–")
+        text, color = self._group_summary(jobs)
+        item.setText(5, text)
+        item.setForeground(5, QColor(color))
+        item.setText(6, self._group_hosts(jobs))
+        item.setToolTip(0, jobs[0].folder)
+
+    @staticmethod
+    def _group_summary(jobs: list[Job]) -> tuple[str, str]:
+        groups = (
+            ("active", ("downloading", "resolving")),
+            ("retrying", ("retrying",)),
+            ("queued", ("queued",)),
+            ("failed", ("error",)),
+            ("paused", ("paused",)),
+            ("done", ("done", "skipped")),
+        )
+        counts: dict[str, int] = {}
+        labels: list[str] = []
+        for label, statuses in groups:
+            count = sum(1 for job in jobs if job.status in statuses)
+            counts[label] = count
+            if count:
+                labels.append(f"{count} {label}")
+        if counts["active"]:
+            color = STATUS_COLORS["downloading"]
+        elif counts["failed"]:
+            color = STATUS_COLORS["error"]
+        elif counts["done"] == len(jobs):
+            color = STATUS_COLORS["done"]
+        elif counts["retrying"]:
+            color = STATUS_COLORS["retrying"]
+        else:
+            color = "#9aa1ad"
+        return " · ".join(labels[:2]) or "–", color
+
+    @staticmethod
+    def _group_hosts(jobs: list[Job]) -> str:
+        hosts = {job.host for job in jobs if job.host}
+        if not hosts:
+            return ""
+        return next(iter(hosts)) if len(hosts) == 1 else f"{len(hosts)} hosts"
 
     @staticmethod
     def _job_tooltip(job: Job) -> str:
@@ -297,6 +400,8 @@ class MainWindow(QMainWindow):
         job = self.engine.jobs.get(job_id)
         if job is not None:
             self._add_row(job)
+            self._update_group(job.group)
+            self._apply_filter()
             self._rebuild_sidebar()
 
     def _on_job_updated(self, job_id: str) -> None:
@@ -305,14 +410,27 @@ class MainWindow(QMainWindow):
         job = self.engine.jobs.get(job_id)
         if job is not None:
             self._update_row(job)
-            if job.status in ("queued", "paused", "done"):
+            if job.status in ("queued", "paused", "done", "retrying"):
                 self._update_group_counts()
 
-    def _on_job_removed(self, job_id: str) -> None:
+    def _on_jobs_removed(self, _job_ids) -> None:
         if self._closing:
             return
         self._rebuild_table()
         self._rebuild_sidebar()
+
+    def _on_group_expanded(self, item: QTreeWidgetItem) -> None:
+        if not item.data(0, Qt.ItemDataRole.UserRole):
+            self._expanded.add(item.text(0))
+
+    def _on_group_collapsed(self, item: QTreeWidgetItem) -> None:
+        if not item.data(0, Qt.ItemDataRole.UserRole):
+            self._expanded.discard(item.text(0))
+
+    def _on_item_double_clicked(self, item: QTreeWidgetItem, _column: int = 0) -> None:
+        # A game row opens/closes itself; double-clicking a part opens its folder.
+        if item.data(0, Qt.ItemDataRole.UserRole):
+            self._open_folder()
 
     # -- Filter / sidebar ---------------------------------------------------
     def _matches(self, job: Job) -> bool:
@@ -320,7 +438,7 @@ class MainWindow(QMainWindow):
         if kind == "active":
             return job.status in ("downloading", "resolving")
         if kind == "queued":
-            return job.status == "queued"
+            return job.status in ("queued", "retrying")
         if kind == "done":
             return job.status in ("done", "skipped")
         if kind == "error":
@@ -329,14 +447,18 @@ class MainWindow(QMainWindow):
             return job.group == value
         return True
 
-    def _apply_row_filter(self, job: Job, row: int) -> None:
-        self.table.setRowHidden(row, not self._matches(job))
+    def _apply_row_filter(self, job: Job, item: QTreeWidgetItem) -> None:
+        item.setHidden(not self._matches(job))
 
     def _apply_filter(self) -> None:
-        for job_id, row in self._rows.items():
+        for job_id, item in self._items.items():
             job = self.engine.jobs.get(job_id)
-            if job is not None and row < self.table.rowCount():
-                self._apply_row_filter(job, row)
+            if job is not None:
+                self._apply_row_filter(job, item)
+        for item in self._groups.values():
+            visible = any(not item.child(index).isHidden()
+                          for index in range(item.childCount()))
+            item.setHidden(not visible)
 
     def _on_filter_changed(self, _row: int) -> None:
         sender = self.sender()
@@ -406,9 +528,19 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message, 5000)
 
     def _selected_ids(self) -> list[str]:
-        rows = sorted({index.row() for index in self.table.selectedIndexes()})
-        reverse = {row: job_id for job_id, row in self._rows.items()}
-        return [reverse[row] for row in rows if row in reverse]
+        """Job ids of the selection – picking a game picks all of its parts."""
+        ids: list[str] = []
+        for item in self.tree.selectedItems():
+            job_id = item.data(0, Qt.ItemDataRole.UserRole)
+            if job_id:
+                if job_id in self.engine.jobs:
+                    ids.append(job_id)
+                continue
+            for index in range(item.childCount()):
+                child_id = item.child(index).data(0, Qt.ItemDataRole.UserRole)
+                if child_id in self.engine.jobs:
+                    ids.append(child_id)
+        return list(dict.fromkeys(ids))
 
     def _start(self) -> None:
         ids = self._selected_ids()
@@ -439,11 +571,9 @@ class MainWindow(QMainWindow):
         box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is keep:
-            for job_id in ids:
-                self.engine.remove(job_id, delete_files=False)
+            self.engine.remove_many(ids, delete_files=False)
         elif box.clickedButton() is delete:
-            for job_id in ids:
-                self.engine.remove(job_id, delete_files=True)
+            self.engine.remove_many(ids, delete_files=True)
 
     def _open_folder(self) -> None:
         ids = self._selected_ids()
@@ -527,8 +657,8 @@ class MainWindow(QMainWindow):
         if hashed:
             menu.addAction(f"Copy {integrity.label(hashed[0].hash_algo)}", self._copy_hash)
         menu.addSeparator()
-        menu.addAction("Remove from list", lambda: [self.engine.remove(i) for i in ids])
-        menu.exec(self.table.viewport().mapToGlobal(position))
+        menu.addAction("Remove from list", lambda: self.engine.remove_many(ids))
+        menu.exec(self.tree.viewport().mapToGlobal(position))
 
     def _copy_link(self) -> None:
         from PyQt6.QtWidgets import QApplication

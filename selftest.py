@@ -86,6 +86,7 @@ def check_adapter():
     from vireo.store import Settings
 
     assert Settings().require_adapter is True, "the adapter lock must be on by default"
+    assert Settings().retry_on_error is False, "automatic retry is opt-in"
     assert network.resolve("") == ""
     assert network.resolve("127.0.0.1") == "127.0.0.1"
     try:
@@ -174,7 +175,8 @@ def check_gui():
     window.engine.add_batch(
         ["https://example.com/demo#Demo.part01.rar"], target, "Demo", False)
     app.processEvents()
-    assert window.table.rowCount() == 1, window.table.rowCount()
+    assert window.tree.topLevelItemCount() == 1, window.tree.topLevelItemCount()
+    assert window.tree.topLevelItem(0).childCount() == 1
 
     pixmap = window.grab()
     assert not pixmap.isNull() and pixmap.width() > 100, "window renders nothing"

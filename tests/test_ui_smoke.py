@@ -29,7 +29,7 @@ def main() -> int:
     settings = Settings.load()
     window = MainWindow(settings)
     window.show()
-    assert window.table.columnCount() == 7
+    assert window.tree.columnCount() == 7
     assert window.adapter_combo.count() >= 1
     assert window.retry_button.isEnabled() is False
 
@@ -40,15 +40,20 @@ def main() -> int:
         False,
     )
     app.processEvents()
-    assert window.table.rowCount() == 2, window.table.rowCount()
-    assert window.table.item(0, 1).text() == "Test"
+    assert window.tree.topLevelItemCount() == 1
+    group = window.tree.topLevelItem(0)
+    assert group.childCount() == 2, group.childCount()
+    assert group.text(0) == "Test"
+    assert group.text(1) == "2 parts"
+    assert group.isExpanded() is False, "the parts start collapsed"
+    assert group.child(0).text(1) == "Test"
     assert window.groups.count() == 1
 
     job_id = window.engine.order[0]
     window.engine.pause(job_id)
     window.engine.remove(job_id)
     app.processEvents()
-    assert window.table.rowCount() == 1
+    assert window.tree.topLevelItem(0).childCount() == 1
 
     dialog = AddLinksDialog(settings, window)
     dialog.links.setPlainText(

@@ -260,6 +260,24 @@ def test_retry_failed():
         server.shutdown()
 
 
+def test_retry_on_error_keeps_trying():
+    """With Retry on Error a failed file is queued again on its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(download_dir=tmp, retry_on_error=True)
+        manager = DownloadManager(settings)
+        manager.add_batch(["https://example.invalid/x#Endless.part01.rar"], tmp,
+                          "Endless", False)
+        job = manager.jobs[manager.order[0]]
+        manager.start_all()
+        assert _wait_until(lambda: job.status == "retrying"), job.status
+        assert "adapter" in job.error.lower(), job.error
+        assert job.attempts == 1, job.attempts
+        # The backoff timer puts the job back into the queue without help.
+        assert _wait_until(lambda: job.attempts >= 2, timeout=15), job.attempts
+        manager.shutdown()
+        assert job.status in ("paused", "retrying", "queued"), job.status
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     failed = 0
