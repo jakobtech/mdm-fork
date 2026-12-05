@@ -316,6 +316,30 @@ def test_remove_whole_group_at_once(app, base):
         app.processEvents()
 
 
+def test_adapter_change_pauses_downloads(app, base):
+    """Changing the adapter stops running jobs before the binding flips."""
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"))
+    window = MainWindow(settings)
+    try:
+        window.engine.add_batch([base + "/dl/Alpha.part01.rar"],
+                                settings.download_dir, "Bind", False)
+        job = window.engine.jobs[window.engine.order[0]]
+        window.engine.pause(job.id)
+        job.status = "downloading"  # pretend it is running
+        window._pause_for_binding("", "tun0")
+        assert job.status == "paused", job.status
+
+        # The same adapter changes nothing.
+        job.status = "downloading"
+        window._pause_for_binding("tun0", "tun0")
+        assert job.status == "downloading", job.status
+        job.status = "paused"
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -331,6 +355,7 @@ def main() -> int:
         ("Settings + queue", lambda: test_settings_and_queue_persistence(app, base)),
         ("Many links + filenames", lambda: test_many_links_and_bad_names(app, base)),
         ("Remove a whole game at once", lambda: test_remove_whole_group_at_once(app, base)),
+        ("Adapter change pauses downloads", lambda: test_adapter_change_pauses_downloads(app, base)),
         ("Folder collision", lambda: test_folder_collision(app)),
     ]
     failed = 0

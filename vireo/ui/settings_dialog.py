@@ -210,10 +210,15 @@ class SettingsDialog(QDialog):
         self.settings.retry_on_error = self.retry_check.isChecked()
         self.settings.shutdown_when_done = self.shutdown_check.isChecked()
         self.settings.save()
-        try:
-            network.configure(self.settings.adapter)
-        except network.AdapterError as e:
-            QMessageBox.warning(
-                self, "Adapter not available",
-                f"{e}\n\nDownloads stay blocked until the adapter is back.")
+        # Only check the adapter here; the window switches the binding itself,
+        # and it pauses the running jobs first so none of them dials out again
+        # between the pause and the new binding.
+        value = (self.settings.adapter or "").strip()
+        if value:
+            try:
+                network.resolve(value)
+            except network.AdapterError as e:
+                QMessageBox.warning(
+                    self, "Adapter not available",
+                    f"{e}\n\nDownloads stay blocked until the adapter is back.")
         self.accept()

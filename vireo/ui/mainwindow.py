@@ -590,9 +590,16 @@ class MainWindow(QMainWindow):
     def _settings(self) -> None:
         previous = (self.settings.adapter or "").strip()
         SettingsDialog(self.settings, self).exec()
+        adapter = (self.settings.adapter or "").strip()
+        # Pause first, bind second: between the two no job may dial out again.
+        self._pause_for_binding(previous, adapter)
         self._fill_adapter_combo()
         self._refresh_adapter()
-        self._binding_changed(previous)
+        if adapter != previous:
+            try:
+                network.configure(adapter)
+            except network.AdapterError as e:
+                self.statusBar().showMessage(str(e), 6000)
 
     def _fill_adapter_combo(self) -> None:
         """List every adapter found on the machine, current one selected."""
@@ -611,9 +618,11 @@ class MainWindow(QMainWindow):
 
     def _on_adapter_changed(self, _index: int) -> None:
         previous = (self.settings.adapter or "").strip()
-        adapter = str(self.adapter_combo.currentData() or "")
+        adapter = str(self.adapter_combo.currentData() or "").strip()
         if adapter == previous:
             return
+        # Pause first, bind second: between the two no job may dial out again.
+        self._pause_for_binding(previous, adapter)
         self.settings.adapter = adapter
         self.settings.save()
         try:
@@ -627,17 +636,16 @@ class MainWindow(QMainWindow):
             elif adapter:
                 self.statusBar().showMessage(f"Traffic is bound to {adapter}.", 4000)
         self._refresh_adapter()
-        self._binding_changed(previous)
 
-    def _binding_changed(self, previous: str) -> None:
-        """Stop running jobs when the adapter they were bound to changed.
+    def _pause_for_binding(self, previous: str, adapter: str) -> None:
+        """Stop running jobs before the adapter they were bound to changes.
 
         Sockets that are already open keep their binding, but every new
         connection would use the new adapter – or, with none selected, the
         default route. Pausing first means no job can dial out over a route the
         user did not pick; pressing Start re-binds and continues.
         """
-        if (self.settings.adapter or "").strip() == (previous or "").strip():
+        if (adapter or "").strip() == (previous or "").strip():
             return
         running = [job for job in self.engine.jobs.values()
                    if job.status in ("downloading", "resolving", "queued", "retrying")]
@@ -773,6 +781,11 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is keep:
             self.statusBar().showMessage("Shutdown cancelled.", 5000)
             return
+        try:  # leave a consistent queue behind if the power stays on
+            save_queue(self.engine.snapshot())
+            self.settings.save()
+        except OSError:
+            pass
         try:
             used = power.shutdown()
         except RuntimeError as error:
