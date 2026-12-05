@@ -90,7 +90,8 @@ def _fresh_home() -> str:
 def test_dialog_batch_download_and_filters(app, base):
     home = _fresh_home()
     target = os.path.join(home, "Downloads")
-    settings = Settings(download_dir=target, connections=2, max_parallel=2)
+    settings = Settings(download_dir=target, connections=2, max_parallel=2,
+                        require_adapter=False)
     window = MainWindow(settings)
     window.show()
     try:
@@ -143,7 +144,8 @@ def test_dialog_batch_download_and_filters(app, base):
 
 def test_pause_resume_remove(app, base):
     home = _fresh_home()
-    settings = Settings(download_dir=os.path.join(home, "Downloads"), max_parallel=1)
+    settings = Settings(download_dir=os.path.join(home, "Downloads"), max_parallel=1,
+                        require_adapter=False)
     window = MainWindow(settings)
     window.show()
     try:
@@ -170,7 +172,7 @@ def test_pause_resume_remove(app, base):
 
 def test_error_status(app, base):
     home = _fresh_home()
-    settings = Settings(download_dir=os.path.join(home, "Downloads"))
+    settings = Settings(download_dir=os.path.join(home, "Downloads"), require_adapter=False)
     window = MainWindow(settings)
     try:
         window.engine.add_batch([base + "/dl/Missing.part01.rar"], settings.download_dir, "Errors", False)
@@ -183,6 +185,12 @@ def test_error_status(app, base):
         assert job.error, "no error message"
         assert window.table.item(0, 5).text() == "Error"
         assert job.error in window.table.item(0, 5).toolTip()
+
+        # The footer offers to fetch the failed file again.
+        window._tick()
+        app.processEvents()
+        assert window.retry_button.isEnabled()
+        assert "(1)" in window.retry_button.text(), window.retry_button.text()
     finally:
         window.close()
         app.processEvents()
@@ -200,6 +208,7 @@ def test_settings_and_queue_persistence(app, base):
     reloaded = Settings.load()
     assert (reloaded.connections, reloaded.max_parallel, reloaded.solver_timeout) == (7, 2, 33)
     assert reloaded.show_solver_window is True
+    assert reloaded.require_adapter is True, "the adapter lock must stay on by default"
 
     manager = DownloadManager(reloaded)
     manager.add_batch([base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],

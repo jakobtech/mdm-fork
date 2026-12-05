@@ -41,10 +41,9 @@ class AddLinksDialog(QDialog):
         self.links = QPlainTextEdit()
         self.links.setMinimumHeight(200)
         self.links.setPlaceholderText(
-            "https://files.example.com/abc123#MyGame.part01.rar\n"
-            "https://files.example.com/def456#MyGame.part02.rar\n"
-            "https://files.example.com/ghi789#MyGame.part03.rar\n"
-            "sha256:9f86d081884c7d65…  MyGame.part01.rar  (checksums are optional)"
+            "https://example.com/game/part1\n"
+            "https://example.com/game/part2\n"
+            "https://example.com/game/part3"
         )
         root.addWidget(self.links, 1)
 

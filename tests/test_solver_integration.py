@@ -162,7 +162,8 @@ def _engine_phase(tmp: str, expected_url: str) -> str:
 
     app = QCoreApplication.instance() or QCoreApplication([])
     target = os.path.join(tmp, "downloads")
-    settings = Settings(download_dir=target, connections=2, max_parallel=1, solver_timeout=8)
+    settings = Settings(download_dir=target, connections=2, max_parallel=1, solver_timeout=8,
+                        require_adapter=False)
     manager = DownloadManager(settings)
     manager.add_batch([f"https://{TOKEN_HOST}/abc123#Fake.part01.rar"], target, "Fake", False)
     job = manager.jobs[manager.order[0]]

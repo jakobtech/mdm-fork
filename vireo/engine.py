@@ -196,7 +196,12 @@ class DownloadManager(QObject):
     # -- Download -----------------------------------------------------------
     def _run(self, job: Job) -> None:
         try:
-            # Fail closed: without the selected adapter nothing is sent at all.
+            # Fail closed: an adapter is mandatory by default, so nothing ever
+            # leaves over the default route by accident.
+            if self.settings.require_adapter and not (self.settings.adapter or "").strip():
+                self._fail(job, "No network adapter selected – nothing is downloaded. "
+                                "Pick your adapter to protect your IP address.")
+                return
             try:
                 network.configure(self.settings.adapter)
             except network.AdapterError as e:
@@ -477,6 +482,42 @@ class DownloadManager(QObject):
         self._paused_all = False
         self.job_updated.emit(job.id)
         self._wake.emit()
+
+    def retry_failed(self) -> list[str]:
+        """Queue every failed job again and download it once more."""
+        with self._lock:
+            jobs = [self.jobs[i] for i in self.order if self.jobs[i].status == "error"]
+        ids: list[str] = []
+        for job in jobs:
+            self._reset_for_retry(job)
+            ids.append(job.id)
+            self.job_updated.emit(job.id)
+        if ids:
+            self._paused_all = False
+            self.log.emit(f"Retrying {plural_links(len(ids))}")
+            self._wake.emit()
+        return ids
+
+    @staticmethod
+    def _reset_for_retry(job: Job) -> None:
+        """Clear the failed attempt; a complete but broken file is dropped."""
+        job.stop.clear()
+        try:
+            complete = bool(job.size) and os.path.getsize(job.dest) >= job.size
+        except OSError:
+            complete = False
+        if complete:
+            for path in (job.dest, job.dest + ".segments.json"):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        job.error = ""
+        job.detail = ""
+        job.downloaded = 0
+        job.speed = 0.0
+        job._samples = []
+        job.status = "queued"
 
     def remove(self, job_id: str, delete_files: bool = False) -> None:
         job = self.jobs.get(job_id)

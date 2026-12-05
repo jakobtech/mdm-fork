@@ -36,6 +36,7 @@ class Settings:
     show_solver_window: bool = False
     skip_existing: bool = False
     adapter: str = ""
+    require_adapter: bool = True
 
     @classmethod
     def load(cls) -> "Settings":

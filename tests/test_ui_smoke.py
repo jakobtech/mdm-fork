@@ -30,6 +30,9 @@ def main() -> int:
     window = MainWindow(settings)
     window.show()
     assert window.table.columnCount() == 7
+    assert window.adapter_combo.count() >= 1
+    assert window.retry_button.isEnabled() is False
+    assert window.extract_button.isEnabled() is False
 
     window.engine.add_batch(
         ["https://files.test/a#Test.part01.rar", "https://files.test/b#Test.part02.rar"],

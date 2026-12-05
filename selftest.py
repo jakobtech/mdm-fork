@@ -83,7 +83,9 @@ def check_hosts():
 
 def check_adapter():
     from vireo import network
+    from vireo.store import Settings
 
+    assert Settings().require_adapter is True, "the adapter lock must be on by default"
     assert network.resolve("") == ""
     assert network.resolve("127.0.0.1") == "127.0.0.1"
     try:
@@ -93,7 +95,22 @@ def check_adapter():
     else:
         raise AssertionError("a missing adapter must be refused")
     found = network.adapters()
-    return f"{len(found)} adapters found, missing ones are refused"
+    return f"{len(found)} adapters found, lock on by default, missing ones are refused"
+
+
+def check_extract():
+    from vireo import extract
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("Demo.part01.rar", "Demo.part02.rar"):
+            with open(os.path.join(tmp, name), "wb") as handle:
+                handle.write(b"x")
+        archives = extract.find_volumes(tmp)
+        assert len(archives) == 1 and archives[0].parts == 2, archives
+    tool = extract.find_tool()
+    if tool is None:
+        raise RuntimeError(extract.tool_hint())
+    return f"{tool.name} found, 2-part archive detected"
 
 
 PAYLOAD = os.urandom(2 * 1024 * 1024)
@@ -191,6 +208,7 @@ def main() -> int:
     check("Adapter lock", check_adapter)
     check("Download core", check_download)
     check("Browser for the captcha solver", check_browser, warn_only=True)
+    check("Archive extractor", check_extract, warn_only=True)
     check("User interface", check_gui)
 
     print()

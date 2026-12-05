@@ -50,6 +50,8 @@ QLabel#preview {
 QLabel#sideHeader { color: #6f7787; font-size: 11px; font-weight: 700; padding: 10px 8px 4px 8px; }
 
 QWidget#toolbar { background: #1b1d23; border-bottom: 1px solid #2a2d35; }
+QWidget#footer { background: #1b1d23; border-top: 1px solid #2a2d35; }
+QWidget#toolbar QComboBox, QWidget#footer QPushButton { padding: 5px 9px; }
 
 QToolButton {
     background: transparent; border: 1px solid transparent; border-radius: 6px;

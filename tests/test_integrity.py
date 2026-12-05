@@ -193,7 +193,8 @@ def test_engine_verifies_checksums():
             "bad.part01.bin": ("sha256", "0" * 64),
         }
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings(download_dir=tmp, connections=2, max_parallel=2)
+            settings = Settings(download_dir=tmp, connections=2, max_parallel=2,
+                                require_adapter=False)
             manager = DownloadManager(settings)
             manager.add_batch([good, bad], tmp, "Check", False, hashes)
             manager.start_all()
@@ -232,7 +233,8 @@ def test_existing_files_are_checked():
         if existing is not None:
             with open(os.path.join(path, "Good.part01.bin"), "wb") as handle:
                 handle.write(existing)
-        manager = DownloadManager(Settings(download_dir=tmp, connections=2, max_parallel=2))
+        manager = DownloadManager(Settings(download_dir=tmp, connections=2, max_parallel=2,
+                                           require_adapter=False))
         manager.add_batch([base + "/Good.part01.bin"], tmp, folder, True, pasted)
         manager.start_all()
         try:
@@ -280,13 +282,13 @@ def test_existing_files_are_checked():
 
 def test_hashes_survive_queue_roundtrip():
     with tempfile.TemporaryDirectory() as tmp:
-        manager = DownloadManager(Settings(download_dir=tmp))
+        manager = DownloadManager(Settings(download_dir=tmp, require_adapter=False))
         manager.add_batch(["https://x.test/a#Round.part01.rar"], tmp, "Round", False,
                           {"round.part01.rar": ("sha256", "b" * 64)})
         entry = manager.snapshot()[0]
         assert entry["expected"] == ["sha256", "b" * 64], entry
 
-        other = DownloadManager(Settings(download_dir=tmp))
+        other = DownloadManager(Settings(download_dir=tmp, require_adapter=False))
         other.restore([entry])
         job = other.jobs[other.order[0]]
         assert job.expected == ("sha256", "b" * 64), job.expected

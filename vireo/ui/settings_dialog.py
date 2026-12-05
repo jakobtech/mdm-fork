@@ -76,6 +76,14 @@ class SettingsDialog(QDialog):
         grid.addWidget(self.adapter_state, 5, 1, 1, 2)
         root.addLayout(grid)
 
+        self.require_check = QCheckBox(
+            "Never download without a selected adapter (recommended)")
+        self.require_check.setChecked(settings.require_adapter)
+        self.require_check.setToolTip(
+            "While this is on, no byte is transferred until an adapter is picked – "
+            "there is no silent fallback to the default route.")
+        root.addWidget(self.require_check)
+
         self.show_window = QCheckBox("Show solver browser window from the start")
         self.show_window.setChecked(settings.show_solver_window)
         root.addWidget(self.show_window)
@@ -90,10 +98,10 @@ class SettingsDialog(QDialog):
         root.addWidget(hint)
 
         adapter_hint = QLabel(
-            "Pick your VPN adapter to pin the app to it. While an adapter is "
-            "selected the app refuses to send anything as soon as that adapter is "
-            "gone, so a dropped tunnel cannot leak your real IP address. Leave it "
-            "on the default route to use whatever Windows or Linux routes normally."
+            "Pick your VPN adapter to pin the app to it. With the switch above on, "
+            "nothing is downloaded until an adapter is selected, and the app refuses "
+            "to send anything as soon as that adapter disappears – so neither a "
+            "forgotten selection nor a dropped tunnel can leak your real IP address."
         )
         adapter_hint.setObjectName("muted")
         adapter_hint.setWordWrap(True)
@@ -112,13 +120,16 @@ class SettingsDialog(QDialog):
         root.addLayout(buttons)
 
         self.adapter.currentTextChanged.connect(self._update_adapter_state)
+        self.require_check.toggled.connect(self._require_changed)
         self._fill_adapters(settings.adapter)
 
     # -- Adapter ------------------------------------------------------------
     def _fill_adapters(self, selected: str) -> None:
         self.adapter.blockSignals(True)
         self.adapter.clear()
-        self.adapter.addItem("Default route (unbound)", "")
+        self.adapter.addItem("No adapter – downloads blocked"
+                             if self.require_check.isChecked()
+                             else "Default route (unbound)", "")
         for name, address in network.adapters():
             self.adapter.addItem(f"{name} · {address}" if address else name, name)
         index = self.adapter.findData(selected)
@@ -136,11 +147,22 @@ class SettingsDialog(QDialog):
             return str(data)
         return text
 
+    def _require_changed(self) -> None:
+        self.adapter.setItemText(
+            0, "No adapter – downloads blocked" if self.require_check.isChecked()
+            else "Default route (unbound)")
+        self._update_adapter_state()
+
     def _update_adapter_state(self) -> None:
         value = self._adapter_value()
         if not value:
-            self.adapter_state.setText("Traffic uses the default route.")
-            self.adapter_state.setStyleSheet("color: #9aa1ad;")
+            if self.require_check.isChecked():
+                self.adapter_state.setText(
+                    "No adapter selected – nothing is downloaded until you pick one.")
+                self.adapter_state.setStyleSheet("color: #ef4444;")
+            else:
+                self.adapter_state.setText("Traffic uses the default route.")
+                self.adapter_state.setStyleSheet("color: #9aa1ad;")
             return
         try:
             address = network.resolve(value)
@@ -165,6 +187,7 @@ class SettingsDialog(QDialog):
         self.settings.solver_timeout = self.timeout.value()
         self.settings.show_solver_window = self.show_window.isChecked()
         self.settings.adapter = self._adapter_value()
+        self.settings.require_adapter = self.require_check.isChecked()
         self.settings.save()
         try:
             network.configure(self.settings.adapter)

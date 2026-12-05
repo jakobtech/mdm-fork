@@ -7,16 +7,18 @@ import os
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
-    QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
+    QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
+    QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME, integrity, network
+from .. import APP_NAME, extract, integrity, network
 from ..batch import plural_links
 from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
 from .add_dialog import AddLinksDialog
+from .extract_dialog import ExtractDialog
 from .settings_dialog import SettingsDialog
 
 STATUS_LABELS = {
@@ -84,6 +86,7 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self._timer.start(700)
         self._adapter_ticks = 0
+        self._fill_adapter_combo()
         self._refresh_adapter()
         self._tick()
 
@@ -107,6 +110,16 @@ class MainWindow(QMainWindow):
         bar_layout.addWidget(self._tool_button("Remove", self._remove))
         bar_layout.addWidget(self._tool_button("Open folder", self._open_folder))
         bar_layout.addStretch(1)
+        adapter_caption = QLabel("Adapter")
+        adapter_caption.setObjectName("muted")
+        bar_layout.addWidget(adapter_caption)
+        self.adapter_combo = QComboBox()
+        self.adapter_combo.setMinimumWidth(210)
+        self.adapter_combo.setToolTip(
+            "Every connection is bound to this interface. Nothing is downloaded "
+            "while no adapter is selected.")
+        bar_layout.addWidget(self.adapter_combo)
+        bar_layout.addSpacing(6)
         bar_layout.addWidget(self._tool_button("Settings", self._settings))
         layout.addWidget(toolbar)
 
@@ -161,6 +174,28 @@ class MainWindow(QMainWindow):
         splitter.setSizes([205, 975])
         splitter.setChildrenCollapsible(False)
         layout.addWidget(splitter, 1)
+
+        footer = QWidget()
+        footer.setObjectName("footer")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(12, 7, 12, 7)
+        footer_layout.setSpacing(8)
+        self.done_label = QLabel("")
+        self.done_label.setObjectName("muted")
+        self.done_label.setWordWrap(True)
+        self.retry_button = QPushButton("Retry failed")
+        self.retry_button.setEnabled(False)
+        self.retry_button.setToolTip("Download every file that ended in an error again")
+        self.retry_button.clicked.connect(self._retry_failed)
+        self.extract_button = QPushButton("Extract parts…")
+        self.extract_button.setEnabled(False)
+        self.extract_button.setToolTip(
+            "Unpack the finished archive parts with WinRAR (Windows) or unrar/7z (Linux)")
+        self.extract_button.clicked.connect(self._extract_parts)
+        footer_layout.addWidget(self.done_label, 1)
+        footer_layout.addWidget(self.retry_button)
+        footer_layout.addWidget(self.extract_button)
+        layout.addWidget(footer)
         self.setCentralWidget(central)
 
         self.speed_label = QLabel("0 B/s")
@@ -198,6 +233,7 @@ class MainWindow(QMainWindow):
         self.groups.currentRowChanged.connect(self._on_filter_changed)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemDoubleClicked.connect(lambda *_: self._open_folder())
+        self.adapter_combo.currentIndexChanged.connect(self._on_adapter_changed)
 
     # -- Table --------------------------------------------------------------
     def _rebuild_table(self) -> None:
@@ -431,14 +467,52 @@ class MainWindow(QMainWindow):
 
     def _settings(self) -> None:
         SettingsDialog(self.settings, self).exec()
+        self._fill_adapter_combo()
+        self._refresh_adapter()
+
+    def _fill_adapter_combo(self) -> None:
+        """List every adapter found on the machine, current one selected."""
+        current = (self.settings.adapter or "").strip()
+        self.adapter_combo.blockSignals(True)
+        self.adapter_combo.clear()
+        self.adapter_combo.addItem("No adapter", "")
+        for name, address in network.adapters():
+            self.adapter_combo.addItem(f"{name} · {address}" if address else name, name)
+        index = self.adapter_combo.findData(current)
+        if index < 0 and current:
+            self.adapter_combo.addItem(current, current)
+            index = self.adapter_combo.count() - 1
+        self.adapter_combo.setCurrentIndex(max(0, index))
+        self.adapter_combo.blockSignals(False)
+
+    def _on_adapter_changed(self, _index: int) -> None:
+        adapter = str(self.adapter_combo.currentData() or "")
+        if adapter == (self.settings.adapter or "").strip():
+            return
+        self.settings.adapter = adapter
+        self.settings.save()
+        try:
+            network.configure(adapter)
+        except network.AdapterError as e:
+            self.statusBar().showMessage(str(e), 6000)
+        else:
+            if not adapter and self.settings.require_adapter:
+                self.statusBar().showMessage(
+                    "No adapter selected – downloads stay blocked.", 6000)
+            elif adapter:
+                self.statusBar().showMessage(f"Traffic is bound to {adapter}.", 4000)
         self._refresh_adapter()
 
     def _refresh_adapter(self) -> None:
         """Show which adapter the app is pinned to (and whether it is up)."""
         adapter = (self.settings.adapter or "").strip()
         if not adapter:
-            self.adapter_label.setText("Adapter: default route")
-            self.adapter_label.setStyleSheet("color: #9aa1ad;")
+            if self.settings.require_adapter:
+                self.adapter_label.setText("Adapter: none – downloads blocked")
+                self.adapter_label.setStyleSheet("color: #ef4444;")
+            else:
+                self.adapter_label.setText("Adapter: default route")
+                self.adapter_label.setStyleSheet("color: #9aa1ad;")
             return
         try:
             address = network.resolve(adapter)
@@ -488,6 +562,34 @@ class MainWindow(QMainWindow):
                 return
 
     # -- Status bar ---------------------------------------------------------
+    def _done_folders(self) -> dict[str, str]:
+        """Group -> folder for every group whose files are all finished."""
+        groups: dict[str, list[Job]] = {}
+        for job in self.engine.jobs.values():
+            groups.setdefault(job.group, []).append(job)
+        return {name: jobs[0].folder for name, jobs in groups.items()
+                if all(j.status in ("done", "skipped") for j in jobs)}
+
+    def _retry_failed(self) -> None:
+        count = len(self.engine.retry_failed())
+        if count:
+            self.statusBar().showMessage(
+                f"Retrying {plural_links(count)} …", 5000)
+
+    def _extract_parts(self) -> None:
+        done = self._done_folders()
+        if not done:
+            self.statusBar().showMessage(
+                "Nothing to extract yet – all parts have to be downloaded first.", 5000)
+            return
+        folder = None
+        for job_id in self._selected_ids():
+            job = self.engine.jobs.get(job_id)
+            if job is not None and job.group in done:
+                folder = job.folder
+                break
+        ExtractDialog(folder or list(done.values())[-1], self).exec()
+
     def _tick(self) -> None:
         self._adapter_ticks += 1
         if self._adapter_ticks % 7 == 0:
@@ -495,9 +597,28 @@ class MainWindow(QMainWindow):
         jobs = list(self.engine.jobs.values())
         active = [j for j in jobs if j.status in ("downloading", "resolving")]
         finished = [j for j in jobs if j.status in ("done", "skipped")]
+        failed = [j for j in jobs if j.status == "error"]
         self.speed_label.setText(f"{human_size(self.engine.total_speed())}/s")
         self.count_label.setText(
             f"{len(jobs)} downloads · {len(active)} active · {len(finished)} done")
+        self.retry_button.setEnabled(bool(failed))
+        self.retry_button.setText(
+            f"Retry failed ({len(failed)})" if failed else "Retry failed")
+
+        done = self._done_folders()
+        self.extract_button.setEnabled(bool(done))
+        if done:
+            name = sorted(done)[-1]
+            tool = extract.find_tool()
+            if tool is None:
+                text = (f"All parts of “{name}” are downloaded. "
+                        f"{extract.tool_hint()}")
+            else:
+                text = (f"All parts of “{name}” are downloaded – "
+                        f"extract them with {tool.name}.")
+            self.done_label.setText(text)
+        else:
+            self.done_label.setText("")
 
     # -- Shutdown -----------------------------------------------------------
     def closeEvent(self, event) -> None:

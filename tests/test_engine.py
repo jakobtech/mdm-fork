@@ -127,7 +127,8 @@ def test_batch_folder_download():
     try:
         urls = [base + name for name in FILES]
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings(download_dir=tmp, connections=2, max_parallel=2)
+            settings = Settings(download_dir=tmp, connections=2, max_parallel=2,
+                                require_adapter=False)
             manager = DownloadManager(settings)
             manager.add_batch(urls, tmp, "MeinSpiel", skip_existing=False)
 
@@ -164,7 +165,7 @@ def test_batch_folder_download():
 
 def test_queue_pause_resume_remove():
     with tempfile.TemporaryDirectory() as tmp:
-        settings = Settings(download_dir=tmp, max_parallel=1)
+        settings = Settings(download_dir=tmp, max_parallel=1, require_adapter=False)
         manager = DownloadManager(settings)
         manager.add_batch(["https://example.invalid/a#Teil.part01.rar"], tmp, "Group", False)
         job_id = manager.order[0]
@@ -202,7 +203,7 @@ def test_refuses_without_adapter():
 
 def test_skip_existing():
     with tempfile.TemporaryDirectory() as tmp:
-        settings = Settings(download_dir=tmp)
+        settings = Settings(download_dir=tmp, require_adapter=False)
         manager = DownloadManager(settings)
         manager.add_batch(["https://example.invalid/b#Existing.part01.rar"], tmp, "Group", True)
         job = manager.jobs[manager.order[0]]
@@ -213,6 +214,50 @@ def test_skip_existing():
         assert _wait_until(lambda: manager.jobs[manager.order[0]].status in ("skipped", "error"))
         assert manager.jobs[manager.order[0]].status == "skipped"
         manager.shutdown()
+
+
+def test_blocks_without_any_adapter():
+    """The adapter lock is on by default: no adapter, no byte."""
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(download_dir=tmp)
+        assert settings.require_adapter is True
+        manager = DownloadManager(settings)
+        manager.add_batch(["https://example.invalid/d#Blocked.part01.rar"], tmp, "Group", False)
+        job = manager.jobs[manager.order[0]]
+        manager.start_all()
+        assert _wait_until(lambda: job.status == "error"), job.status
+        assert "adapter" in job.error.lower(), job.error
+        assert not os.path.exists(job.dest), job.dest
+        manager.shutdown()
+
+
+def test_retry_failed():
+    """A failed file is downloaded again by the retry button."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    payload = b"retry-works"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(download_dir=tmp, max_parallel=2, require_adapter=False)
+            manager = DownloadManager(settings)
+            manager.add_batch([base + "/Late.part01.bin"], tmp, "Retry", False)
+            job = manager.jobs[manager.order[0]]
+            manager.start_all()
+            assert _wait_until(lambda: job.status == "error"), job.status
+            assert not os.path.exists(job.dest)
+
+            FILES["/Late.part01.bin"] = payload
+            assert manager.retry_failed() == [job.id]
+            assert job.error == ""
+            assert _wait_until(lambda: job.status == "done"), (job.status, job.error)
+            with open(job.dest, "rb") as handle:
+                assert handle.read() == payload
+            assert manager.retry_failed() == []
+            manager.shutdown()
+    finally:
+        FILES.pop("/Late.part01.bin", None)
+        server.shutdown()
 
 
 def main() -> int:
