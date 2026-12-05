@@ -100,12 +100,14 @@ pip install -r requirements.txt
 python main.py
 ```
 
-**No Python at hand?** Download `Vireo.exe` from the
-[latest release](https://github.com/jakobtech/vireo/releases/latest) and run it – nothing to install.
-Windows may ask you to confirm the first start, because the binary is not code-signed
-(More info → Run anyway).
+**No Python at hand?** Take the ready-made binary from the
+[latest release](https://github.com/jakobtech/vireo/releases/latest) – nothing to install:
 
-The Linux binary is built on every push; download the `Vireo-Linux` artifact from the **Actions** tab.
+- **Windows:** `Vireo.exe`, just run it.
+- **Linux:** `Vireo-linux`, then `chmod +x Vireo-linux` and start it.
+
+The binaries are not code-signed, so Windows may ask you to confirm the first start
+(More info → Run anyway).
 
 **Build it yourself**
 
