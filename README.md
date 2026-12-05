@@ -26,14 +26,13 @@
 - **Verified** – every finished file is checked for the right size and gets a SHA-256. Paste the checksums from the release page and a mismatch is reported as an error (with **Copy SHA-256** in the context menu). Files that are already in the folder are checked the same way and only skipped when they pass.
 - **Locked to your adapter** – the adapter dropdown sits right in the toolbar. It is on the safe side by default: without a selected adapter **nothing is downloaded at all**, and if the chosen adapter disappears every transfer stops instead of falling back to the default route – no IP leak.
 - **Retry failed** – the button at the bottom queues every file that ended in an error again and downloads it once more.
-- **Unpack the parts** – once all parts of a group are done, Vireo offers to unpack the set into one folder using WinRAR (`Rar.exe`/`UnRAR.exe`) on Windows, or `unrar`/`7z` on Linux.
 
 ## Screenshots
 
 <p align="center">
   <img src="docs/screenshot-main.png" alt="Main window with a running batch" width="880">
   <br>
-  <sub><b>Main window</b> – downloads, groups and folders, with progress, speed, status and host. The adapter sits in the toolbar; the footer retries failed files and unpacks finished parts.</sub>
+  <sub><b>Main window</b> – downloads, groups and folders, with progress, speed, status and host. The adapter sits in the toolbar; the footer retries failed files.</sub>
 </p>
 
 | Add links | Settings |
@@ -60,22 +59,6 @@ box. While no adapter is selected, every job stops with
 *“No network adapter selected – nothing is downloaded”*, so a forgotten selection cannot leak your
 real IP address over the default route. The switch can be turned off in the settings if you really
 want to download unbound.
-
-## Unpacking the parts
-
-When every file of a group is finished, the footer says so and **Extract parts…** becomes active
-(older parts are never unpacked half-way). The dialog detects the volume set in the download folder
-– `Game.part01.rar …`, the older `Game.rar` + `Game.r00`, or `.001` splits – and unpacks the whole
-set into one folder that you can choose. Only the first volume is handed to the extractor.
-
-- **Windows:** WinRAR is used – `Rar.exe` or `UnRAR.exe` from `C:\Program Files\WinRAR` (or from
-  `PATH`). Windows' own unpacker often cannot read multi-part RAR sets, so WinRAR is the reliable
-  choice here.
-- **Linux:** the app looks for `unrar`, `rar`, `7z` or `unar`. None of them ship with Vireo –
-  `sudo dnf install unrar` (Fedora) or `sudo apt install unrar` (Debian/Ubuntu) is enough; `p7zip`
-  or `unar` work as well.
-
-If no extractor is installed, the dialog says which one is missing instead of failing silently.
 
 ## Quick start
 
@@ -124,7 +107,6 @@ python tests/test_core.py                # folder names, hosts, download core
 python tests/test_engine.py              # queue, groups, resume, adapter lock
 python tests/test_integrity.py           # checksum parsing and verification
 python tests/test_network.py             # adapter binding, solver tunnel, fail-closed
-python tests/test_extract.py             # archive parts and extractor command lines
 python tests/test_app_flow.py            # dialog → download → filters → persistence
 python tests/test_solver_integration.py  # real Chrome against a local fake hoster
 ```
@@ -132,8 +114,7 @@ python tests/test_solver_integration.py  # real Chrome against a local fake host
 ## Good to know
 
 - Chrome or Chromium is needed for the captcha solver; without it plain downloads still work.
-- No torrent support; nothing is unpacked until every part of the group has finished.
-- On Linux the extractor has to be installed separately (`unrar`, `rar`, `7z` or `unar`).
+- No torrent support.
 - Settings live in `%APPDATA%\Vireo` (Windows) and `~/.config/vireo` (Linux).
 - A wrong size or a wrong checksum makes the download fail instead of appearing as done – resume it to download the rest.
 - A file that is already in the folder is checked by size and checksum before it is skipped; if the check fails, it is downloaded again.

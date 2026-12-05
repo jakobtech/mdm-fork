@@ -13,12 +13,11 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import APP_NAME, extract, integrity, network
+from .. import APP_NAME, integrity, network
 from ..batch import plural_links
 from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
 from .add_dialog import AddLinksDialog
-from .extract_dialog import ExtractDialog
 from .settings_dialog import SettingsDialog
 
 STATUS_LABELS = {
@@ -180,21 +179,12 @@ class MainWindow(QMainWindow):
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(12, 7, 12, 7)
         footer_layout.setSpacing(8)
-        self.done_label = QLabel("")
-        self.done_label.setObjectName("muted")
-        self.done_label.setWordWrap(True)
         self.retry_button = QPushButton("Retry failed")
         self.retry_button.setEnabled(False)
         self.retry_button.setToolTip("Download every file that ended in an error again")
         self.retry_button.clicked.connect(self._retry_failed)
-        self.extract_button = QPushButton("Extract parts…")
-        self.extract_button.setEnabled(False)
-        self.extract_button.setToolTip(
-            "Unpack the finished archive parts with WinRAR (Windows) or unrar/7z (Linux)")
-        self.extract_button.clicked.connect(self._extract_parts)
-        footer_layout.addWidget(self.done_label, 1)
+        footer_layout.addStretch(1)
         footer_layout.addWidget(self.retry_button)
-        footer_layout.addWidget(self.extract_button)
         layout.addWidget(footer)
         self.setCentralWidget(central)
 
@@ -562,33 +552,11 @@ class MainWindow(QMainWindow):
                 return
 
     # -- Status bar ---------------------------------------------------------
-    def _done_folders(self) -> dict[str, str]:
-        """Group -> folder for every group whose files are all finished."""
-        groups: dict[str, list[Job]] = {}
-        for job in self.engine.jobs.values():
-            groups.setdefault(job.group, []).append(job)
-        return {name: jobs[0].folder for name, jobs in groups.items()
-                if all(j.status in ("done", "skipped") for j in jobs)}
-
     def _retry_failed(self) -> None:
         count = len(self.engine.retry_failed())
         if count:
             self.statusBar().showMessage(
                 f"Retrying {plural_links(count)} …", 5000)
-
-    def _extract_parts(self) -> None:
-        done = self._done_folders()
-        if not done:
-            self.statusBar().showMessage(
-                "Nothing to extract yet – all parts have to be downloaded first.", 5000)
-            return
-        folder = None
-        for job_id in self._selected_ids():
-            job = self.engine.jobs.get(job_id)
-            if job is not None and job.group in done:
-                folder = job.folder
-                break
-        ExtractDialog(folder or list(done.values())[-1], self).exec()
 
     def _tick(self) -> None:
         self._adapter_ticks += 1
@@ -604,21 +572,6 @@ class MainWindow(QMainWindow):
         self.retry_button.setEnabled(bool(failed))
         self.retry_button.setText(
             f"Retry failed ({len(failed)})" if failed else "Retry failed")
-
-        done = self._done_folders()
-        self.extract_button.setEnabled(bool(done))
-        if done:
-            name = sorted(done)[-1]
-            tool = extract.find_tool()
-            if tool is None:
-                text = (f"All parts of “{name}” are downloaded. "
-                        f"{extract.tool_hint()}")
-            else:
-                text = (f"All parts of “{name}” are downloaded – "
-                        f"extract them with {tool.name}.")
-            self.done_label.setText(text)
-        else:
-            self.done_label.setText("")
 
     # -- Shutdown -----------------------------------------------------------
     def closeEvent(self, event) -> None:
