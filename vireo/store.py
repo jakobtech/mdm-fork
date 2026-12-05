@@ -32,6 +32,13 @@ class Settings:
     download_dir: str = field(default_factory=_default_download_dir)
     connections: int = 4
     max_parallel: int = 3
+    adaptive_connections: bool = True
+    speed_limit: int = 0  # KiB/s, 0 = unlimited
+    schedule_enabled: bool = False
+    schedule_from: str = "01:00"
+    schedule_to: str = "07:00"
+    notifications: bool = True
+    close_to_tray: bool = False
     solver_timeout: int = 15
     show_solver_window: bool = False
     skip_existing: bool = False

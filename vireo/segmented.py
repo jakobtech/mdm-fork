@@ -51,6 +51,80 @@ def probe(url: str, headers: dict | None = None, timeout: int = 30) -> tuple[int
             return 0, False
 
 
+ZERO_BLOCK = 64 * 1024
+
+
+def hole_ranges(path: str, block: int = ZERO_BLOCK) -> list[tuple[int, int]]:
+    """Byte ranges of a finished file that are entirely zero.
+
+    A dropped connection can leave a range unwritten (zeros) even though the
+    file has its full size. Those holes are the only thing worth fetching
+    again, so a broken checksum does not always mean the whole file.
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return []
+    holes: list[tuple[int, int]] = []
+    if not size:
+        return holes
+    start = None
+    offset = 0
+    with open(path, "rb") as fh:
+        while offset < size:
+            data = fh.read(min(block, size - offset))
+            if not data:
+                break
+            empty = data.count(0) == len(data)
+            if empty and start is None:
+                start = offset
+            elif not empty and start is not None:
+                holes.append((start, offset))
+                start = None
+            offset += len(data)
+        if start is not None:
+            holes.append((start, size))
+    return holes
+
+
+def repair_holes(url: str, path: str, total: int, headers: dict | None = None,
+                 should_stop=None, on_progress=None, block: int = ZERO_BLOCK) -> int:
+    """Fetch only the zero-filled ranges of ``path`` again.
+
+    Returns the number of bytes refetched. The caller re-checks the checksum
+    afterwards; if the file is still broken it has to be downloaded whole.
+    """
+    stop = should_stop or (lambda: False)
+    ranges = [r for r in hole_ranges(path, block) if r[1] <= total]
+    if not ranges:
+        return 0
+    done = 0
+    with open(path, "r+b") as fh:
+        for start, end in ranges:
+            if stop() or start >= end:
+                break
+            req = urllib.request.Request(
+                url, headers={**(headers or {}), "Range": f"bytes={start}-{end - 1}"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                status = getattr(r, "status", 200) or 200
+                m = re.match(r"bytes (\d+)-", r.headers.get("Content-Range") or "")
+                if status != 206 or not m or int(m.group(1)) != start:
+                    raise RangeNotSupported(f"Server answered a repair range with {status}")
+                pos = start
+                while pos < end and not stop():
+                    data = r.read(min(CHUNK, end - pos))
+                    if not data:
+                        raise ConnectionError("Connection closed during the repair")
+                    data = data[:end - pos]
+                    fh.seek(pos)
+                    fh.write(data)
+                    pos += len(data)
+                    done += len(data)
+                    if on_progress is not None:
+                        on_progress(done)
+    return done
+
+
 def _make_sparse(f) -> None:
     if sys.platform != "win32":
         return
@@ -73,21 +147,64 @@ def _make_sparse(f) -> None:
 
 
 class _Throttle:
-    def __init__(self, bytes_per_second: int):
+    """Shared byte budget – one limit for every connection of the download.
+
+    ``bytes_per_second`` may be a callable, so a changed limit in the settings
+    applies to a running download instead of only to the next one.
+    """
+
+    def __init__(self, bytes_per_second):
         self.rate = bytes_per_second
         self.lock = threading.Lock()
         self.next_time = time.monotonic()
 
+    def limit(self) -> float:
+        rate = self.rate() if callable(self.rate) else self.rate
+        try:
+            return max(0.0, float(rate))
+        except (TypeError, ValueError):
+            return 0.0
+
     def consume(self, n: int, stop: threading.Event) -> None:
-        if self.rate <= 0:
+        if self.limit() <= 0:
+            self.next_time = time.monotonic()
             return
         with self.lock:
             now = time.monotonic()
             start = max(now, self.next_time)
-            self.next_time = start + n / self.rate
+            self.next_time = start + n / self.limit()
             wait = start - now
         if wait > 0:
             stop.wait(wait)
+
+
+class _Adaptive:
+    """Choose how many connections are worth using.
+
+    Starts with a few, adds one connection whenever the measured speed keeps
+    rising, and gives one back when the speed drops clearly. So a host that
+    throttles parallel ranges ends up with few, a fast one with all of them.
+    """
+
+    def __init__(self, ceiling: int, start: int = 0):
+        self.ceiling = max(1, int(ceiling))
+        self.current = max(1, min(self.ceiling, start or min(4, self.ceiling)))
+        self._last = 0.0
+        self.best = 0.0
+
+    def observe(self, speed: float) -> int:
+        """Feed one speed sample, get the connection count to use next."""
+        if speed <= 0:
+            return self.current
+        previous, self._last = self._last, speed
+        self.best = max(self.best, speed)
+        if previous <= 0:
+            return self.current
+        if speed > previous * 1.05 and self.current < self.ceiling:
+            self.current += 1
+        elif speed < previous * 0.80 and self.current > 1:
+            self.current -= 1
+        return self.current
 
 
 class _Segment:
@@ -112,7 +229,7 @@ class SegmentedDownload:
 
     def __init__(self, url: str, path: str, total: int, connections: int = 4,
                  headers: dict | None = None, should_stop=None, on_progress=None,
-                 bytes_per_second: int = 0, timeout: int = 30):
+                 bytes_per_second=0, timeout: int = 30, adaptive: bool = False):
         self.url, self.path, self.total = url, path, total
         self.connections = max(1, int(connections))
         self.headers = dict(headers or {})
@@ -123,7 +240,8 @@ class SegmentedDownload:
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.segments: list[_Segment] = []
-        self.max_active = self.connections
+        self.plan = _Adaptive(self.connections) if adaptive else None
+        self.max_active = self.plan.current if self.plan is not None else self.connections
         self.active = 0
         self.errors: list[Exception] = []
 
@@ -167,8 +285,6 @@ class SegmentedDownload:
         return new
 
     def _claim(self, worker: int):
-        if self.active > self.max_active:
-            return None
         free = [s for s in self.segments if s.owner is None and s.remaining > 0]
         if free:
             seg = max(free, key=lambda s: s.remaining)
@@ -213,39 +329,50 @@ class SegmentedDownload:
         with open(self.path, "r+b") as fh:
             while not self.stop.is_set():
                 with self.lock:
-                    seg = self._claim(worker)
-                    if seg is None:
-                        self.active -= 1
+                    seg = None
+                    if self.active < self.max_active:
+                        # Waiting workers stay alive, so the adaptive plan can
+                        # ask for more connections later without new threads.
+                        if any(s.remaining for s in self.segments):
+                            seg = self._claim(worker)
+                            if seg is not None:
+                                self.active += 1
+                if seg is None:
+                    if self.stop.is_set():
                         return
+                    with self.lock:
+                        leftover = any(s.remaining for s in self.segments)
+                    if not leftover:
+                        return
+                    self.stop.wait(0.15)
+                    continue
                 try:
                     self._fetch(seg, worker, fh)
                     failures = 0
                 except Exception as e:
                     code = getattr(e, "code", None)
-                    if isinstance(e, RangeNotSupported) or code in FATAL_CODES:
-                        with self.lock:
-                            seg.owner = None
-                            self.errors.append(e)
-                            self.active -= 1
-                        self.stop.set()
-                        return
+                    fatal = isinstance(e, RangeNotSupported) or code in FATAL_CODES
                     with self.lock:
                         seg.owner = None
                         self.errors.append(e)
-                        if code in THROTTLE_CODES and self.max_active > 1 and self.active > 1:
+                        self.active = max(0, self.active - 1)
+                        if not fatal and code in THROTTLE_CODES and self.max_active > 1:
+                            # The host pushes back – use fewer ranges from now on.
                             self.max_active -= 1
-                            self.active -= 1
-                            return
+                            if self.plan is not None:
+                                self.plan.current = min(self.plan.current, self.max_active)
+                    if fatal:
+                        self.stop.set()
+                        return
                     failures += 1
                     if failures >= MAX_WORKER_FAILURES:
-                        with self.lock:
-                            self.active -= 1
                         return
                     self.stop.wait(min(2 ** failures, 15))
                     continue
                 with self.lock:
                     if seg.owner == worker:
                         seg.owner = None
+                    self.active = max(0, self.active - 1)
 
     def run(self) -> bool:
         os.makedirs(os.path.dirname(os.path.abspath(self.path)) or ".", exist_ok=True)
@@ -260,24 +387,34 @@ class SegmentedDownload:
             unfinished = sum(1 for s in self.segments if s.remaining)
             count = max(1, min(self.connections,
                                max(unfinished, sum(s.remaining for s in self.segments) // MIN_SEGMENT)))
-            while sum(1 for s in self.segments if s.remaining) < count:
+            self.max_active = max(1, min(self.max_active, count))
+            while sum(1 for s in self.segments if s.remaining) < self.max_active:
                 if self._split(max(self.segments, key=lambda s: s.remaining)) is None:
                     break
-            self.active = count
+            self.active = 0
         for i in range(count):
             t = threading.Thread(target=self._worker, args=(i,), daemon=True)
             t.start()
             threads.append(t)
 
         last_save = time.monotonic()
+        last_sample = last_save
+        last_bytes = self.downloaded()
         while any(t.is_alive() for t in threads):
             if self.should_stop():
                 self.stop.set()
             time.sleep(0.25)
             self.on_progress(self.downloaded())
-            if time.monotonic() - last_save > 1:
+            now = time.monotonic()
+            if self.plan is not None and now - last_sample >= 2.0:
+                moved = self.downloaded() - last_bytes
+                wanted = self.plan.observe(moved / max(0.5, now - last_sample))
+                with self.lock:
+                    self.max_active = max(1, min(self.connections, wanted))
+                last_sample, last_bytes = now, self.downloaded()
+            if now - last_save > 1:
                 self._save_state()
-                last_save = time.monotonic()
+                last_save = now
         for t in threads:
             t.join()
         self.on_progress(self.downloaded())

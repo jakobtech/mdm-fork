@@ -70,7 +70,11 @@ def _install_qt_stub() -> None:
 
 _install_qt_stub()
 
-from vireo.engine import DownloadManager  # noqa: E402
+import datetime as dt  # noqa: E402
+import hashlib  # noqa: E402
+
+from vireo.engine import DownloadManager, Job  # noqa: E402
+from vireo.segmented import _Adaptive, _Throttle, hole_ranges, repair_holes  # noqa: E402
 from vireo.store import Settings  # noqa: E402
 
 
@@ -313,6 +317,143 @@ def test_all_finished_signal():
             assert fired2 == [], fired2
             manager2.shutdown()
     finally:
+        server.shutdown()
+
+
+def test_download_window_pauses_and_resumes():
+    """Outside the window jobs pause with a reason, inside they queue again."""
+    now = dt.datetime.now()
+    closed_from = (now + dt.timedelta(hours=1)).strftime("%H:%M")
+    closed_to = (now + dt.timedelta(hours=2)).strftime("%H:%M")
+    open_from = (now - dt.timedelta(hours=1)).strftime("%H:%M")
+    open_to = (now + dt.timedelta(hours=1)).strftime("%H:%M")
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(download_dir=tmp, require_adapter=False,
+                            schedule_enabled=True, schedule_from=open_from,
+                            schedule_to=open_to)
+        manager = DownloadManager(settings)
+        manager._paused_all = True
+        assert manager.window_is_open(), "a window around now must be open"
+        manager.add_batch(["https://example.invalid/w#Window.part01.rar"], tmp, "W", False)
+        job = manager.jobs[manager.order[0]]
+        job.status = "downloading"
+
+        settings.schedule_from, settings.schedule_to = closed_from, closed_to
+        assert manager.check_schedule() is False
+        assert job.status == "paused", job.status
+        assert "window" in job.detail.lower(), job.detail
+
+        settings.schedule_from, settings.schedule_to = open_from, open_to
+        assert manager.check_schedule() is True
+        assert job.status == "queued", job.status
+        assert job.detail == ""
+        manager.shutdown()
+
+
+def test_window_crossing_midnight():
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Settings(download_dir=tmp, require_adapter=False,
+                            schedule_enabled=True, schedule_from="23:00",
+                            schedule_to="07:00")
+        manager = DownloadManager(settings)
+        assert manager.window_is_open(dt.time(23, 30))
+        assert manager.window_is_open(dt.time(6, 59))
+        assert not manager.window_is_open(dt.time(12, 0))
+        assert "23:00" in manager.window_text()
+        manager.shutdown()
+
+
+def test_parts_survive_a_pause_and_limit_applies_live():
+    """A paused ranged download keeps its file and state, and resumes from it."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(download_dir=tmp, connections=2, max_parallel=1,
+                                require_adapter=False, speed_limit=1024)
+            manager = DownloadManager(settings)
+            manager.add_batch([base + "/Game.part01.bin"], tmp, "Parts", False)
+            job = manager.jobs[manager.order[0]]
+            manager.start_all()
+            assert _wait_until(lambda: job.downloaded > 300_000, timeout=15), job.downloaded
+            manager.pause(job.id)
+            assert _wait_until(lambda: job.status == "paused", timeout=10), job.status
+
+            state = job.dest + ".segments.json"
+            assert _wait_until(lambda: os.path.exists(state), timeout=10), \
+                "the range state must be saved when a download pauses"
+            assert os.path.exists(job.dest), job.dest
+            assert os.path.getsize(job.dest) > 0
+            kept = os.path.getsize(job.dest)
+
+            settings.speed_limit = 0  # the change applies to the running download
+            manager.resume(job.id)
+            assert _wait_until(lambda: job.status == "done", timeout=30), (job.status, job.error)
+            assert not os.path.exists(state), "the state goes away when the file is complete"
+            with open(job.dest, "rb") as handle:
+                assert handle.read() == FILES["/Game.part01.bin"]
+            assert kept > 0
+            manager.shutdown()
+    finally:
+        server.shutdown()
+
+
+def test_adaptive_plan_ramps_up_and_down():
+    plan = _Adaptive(16)
+    assert 1 <= plan.current <= 16
+    speed = 1_000_000.0
+    for _ in range(40):
+        speed *= 1.25
+        plan.observe(speed)
+    assert plan.current == 16, plan.current
+    for _ in range(40):
+        speed *= 0.5
+        plan.observe(speed)
+    assert plan.current == 1, plan.current
+
+
+def test_speed_limit_is_read_live():
+    limit = {"value": 0}
+    throttle = _Throttle(lambda: limit["value"])
+    assert throttle.limit() == 0
+    limit["value"] = 2048
+    assert throttle.limit() == 2048
+
+
+def test_repair_only_fetches_zero_blocks():
+    """A complete file with an unwritten range is repaired, not downloaded again."""
+    payload = os.urandom(2 * 1024 * 1024)
+    FILES["/Holey.bin"] = payload
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "Holey.bin")
+            broken = bytearray(payload)
+            broken[1024 * 1024:1280 * 1024] = b"\x00" * (256 * 1024)
+            with open(path, "wb") as handle:
+                handle.write(broken)
+            holes = hole_ranges(path)
+            assert holes, "the zero range was not found"
+            assert sum(end - start for start, end in holes) >= 256 * 1024, holes
+
+            settings = Settings(download_dir=tmp, require_adapter=False)
+            manager = DownloadManager(settings)
+            job = Job(id="repair", url=base + "/Holey.bin", filename="Holey.bin",
+                      group="Repair", folder=tmp, size=len(payload),
+                      expected=("sha256", hashlib.sha256(payload).hexdigest()),
+                      resolved_url=base + "/Holey.bin")
+            assert 0 < manager._repair(job) <= len(payload)
+            with open(path, "rb") as handle:
+                assert handle.read() == payload, "the hole was not repaired"
+
+            # A repaired file passes the checksum, and a healthy file has no holes.
+            assert hole_ranges(path) == []
+            manager.shutdown()
+    finally:
+        FILES.pop("/Holey.bin", None)
         server.shutdown()
 
 

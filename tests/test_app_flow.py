@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("VIREO_HOME", tempfile.mkdtemp(prefix="vireo-flow-home-"))
 
+from PyQt6.QtCore import QTime  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from vireo import batch  # noqa: E402
@@ -26,7 +27,7 @@ from vireo.store import Settings, load_queue, save_queue  # noqa: E402
 from vireo.ui.add_dialog import AddLinksDialog  # noqa: E402
 from vireo.ui.mainwindow import MainWindow  # noqa: E402
 from vireo.ui.settings_dialog import SettingsDialog  # noqa: E402
-from vireo.ui.theme import STYLESHEET  # noqa: E402
+from vireo.ui.theme import MONO, STYLESHEET  # noqa: E402
 
 FILES = {
     "/dl/Alpha.part01.rar": os.urandom(2 * 1024 * 1024),
@@ -215,6 +216,13 @@ def test_settings_and_queue_persistence(app, base):
     dialog.retry_check.setChecked(True)
     dialog.shutdown_check.setChecked(True)
     dialog.theme.setCurrentIndex(dialog.theme.findData("mono"))
+    dialog.speed_limit.setValue(2048)
+    dialog.adaptive_check.setChecked(False)
+    dialog.schedule_check.setChecked(True)
+    dialog.schedule_from.setTime(QTime(2, 30))
+    dialog.schedule_to.setTime(QTime(6, 15))
+    dialog.notify_check.setChecked(False)
+    dialog.tray_check.setChecked(True)
     dialog._save()
     reloaded = Settings.load()
     assert (reloaded.connections, reloaded.max_parallel, reloaded.solver_timeout) == (7, 2, 33)
@@ -225,6 +233,14 @@ def test_settings_and_queue_persistence(app, base):
     assert Settings().shutdown_when_done is False, "shutting the PC down is opt-in"
     assert reloaded.theme == "mono", reloaded.theme
     assert Settings().theme == "aurora", "the colour theme is the default"
+    assert reloaded.speed_limit == 2048, reloaded.speed_limit
+    assert reloaded.adaptive_connections is False
+    assert reloaded.schedule_enabled is True
+    assert (reloaded.schedule_from, reloaded.schedule_to) == ("02:30", "06:15")
+    assert reloaded.notifications is False
+    assert reloaded.close_to_tray is True
+    assert Settings().speed_limit == 0, "no limit unless the user sets one"
+    assert Settings().adaptive_connections is True
 
     manager = DownloadManager(reloaded)
     manager.add_batch([base + "/dl/Alpha.part01.rar", base + "/dl/Alpha.part02.rar"],
@@ -319,6 +335,54 @@ def test_remove_whole_group_at_once(app, base):
         app.processEvents()
 
 
+def test_sparkline_and_keyboard_toggle(app, base):
+    home = _fresh_home()
+    settings = Settings(download_dir=os.path.join(home, "Downloads"), max_parallel=1,
+                        require_adapter=False)
+    window = MainWindow(settings)
+    window.show()
+    try:
+        window.spark.push(1200)
+        window.spark.push(3400)
+        assert window.spark._samples[-2:] == [1200.0, 3400.0], window.spark._samples
+
+        window.engine.add_batch([base + "/dl/Alpha.part01.rar"],
+                                settings.download_dir, "Keys", False)
+        app.processEvents()
+        job = window.engine.jobs[window.engine.order[0]]
+        job.status = "paused"
+        child = window.tree.topLevelItem(0).child(0)
+        child.setSelected(True)
+        window._toggle_selected()
+        assert _wait(app, lambda: job.status == "done"), (job.status, job.error)
+
+        # Space on a running selection pauses instead of resuming.
+        job.status = "downloading"
+        job.stop.clear()
+        window._toggle_selected()
+        assert job.status == "paused", job.status
+        keys = {sc.key().toString() for sc in window._shortcuts}
+        assert "Space" in keys and "Ctrl+O" in keys, keys
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_mono_keeps_semantic_colours(app):
+    """Black and white chrome, but downloading/done/error stay coloured."""
+    def channels(colour: str) -> tuple[int, int, int]:
+        value = colour.lstrip("#")
+        return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+
+    red, green, blue = channels(MONO.status["error"])
+    assert red > blue + 40, "errors must stay clearly red in Mono"
+    green_r, green_g, green_b = channels(MONO.status["done"])
+    assert green_g > green_r + 40, "finished downloads stay green"
+    down_r, down_g, down_b = channels(MONO.status["downloading"])
+    assert down_b > down_r + 40, "running downloads stay blue"
+    assert MONO.progress["error"] == MONO.status["error"]
+
+
 def test_adapter_change_pauses_downloads(app, base):
     """Changing the adapter stops running jobs before the binding flips."""
     home = _fresh_home()
@@ -358,6 +422,8 @@ def main() -> int:
         ("Settings + queue", lambda: test_settings_and_queue_persistence(app, base)),
         ("Many links + filenames", lambda: test_many_links_and_bad_names(app, base)),
         ("Remove a whole game at once", lambda: test_remove_whole_group_at_once(app, base)),
+        ("Sparkline + keyboard toggle", lambda: test_sparkline_and_keyboard_toggle(app, base)),
+        ("Mono keeps semantic colours", lambda: test_mono_keeps_semantic_colours(app)),
         ("Adapter change pauses downloads", lambda: test_adapter_change_pauses_downloads(app, base)),
         ("Folder collision", lambda: test_folder_collision(app)),
     ]

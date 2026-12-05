@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # Qt no longer draws the QSpinBox arrows or the checkbox tick once the widget
 # is styled via QSS. So a few tiny SVG shapes are written next to it at startup
@@ -28,6 +28,8 @@ class Theme:
     backdrop: tuple
     blooms: tuple
     status: dict
+    # Per-status progress-bar colours; empty means the theme's gradient.
+    progress: dict = field(default_factory=dict)
 
 
 AURORA = Theme(
@@ -174,17 +176,30 @@ MONO = Theme(
         (0.04, 0.96, 0.72, 170, 170, 185, 22),
         (0.66, 0.86, 0.55, 255, 255, 255, 14),
     ),
+    # Black and white chrome, colour where it carries meaning: running, done,
+    # waiting and failed stay readable at a glance.
     status={
         "queued": "#9a9aa2",
-        "retrying": "#c4c4cc",
-        "resolving": "#c4c4cc",
-        "downloading": "#ffffff",
-        "paused": "#c4c4cc",
-        "done": "#e2e2e7",
-        "error": "#a6a6ae",
+        "retrying": "#ffb454",
+        "resolving": "#ffb454",
+        "downloading": "#6aa8ff",
+        "paused": "#ffb454",
+        "done": "#46dda0",
+        "error": "#ff6b81",
         "skipped": "#9a9aa2",
     },
+    progress={
+        "queued": "#8c8c96",
+        "retrying": "#ffb454",
+        "resolving": "#ffb454",
+        "downloading": "#6aa8ff",
+        "paused": "#ffb454",
+        "done": "#46dda0",
+        "skipped": "#46dda0",
+        "error": "#ff6b81",
+    },
 )
+
 
 THEMES = {theme.key: theme for theme in (AURORA, MONO)}
 
@@ -325,18 +340,20 @@ QPushButton#primary:hover {
 }
 
 /* -- Inputs ------------------------------------------------------------- */
-QLineEdit, QPlainTextEdit, QSpinBox, QComboBox {
+QLineEdit, QPlainTextEdit, QSpinBox, QTimeEdit, QComboBox {
     background: @field_bg@;
     border: 1px solid @field_border@;
     border-radius: 10px;
     padding: 8px 10px;
     color: @text@;
 }
-QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QTimeEdit:focus, QComboBox:focus {
     border-color: @field_focus_border@;
     background: @field_focus_bg@;
 }
-QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled { color: @disabled_text@; }
+QLineEdit:disabled, QSpinBox:disabled, QTimeEdit:disabled, QComboBox:disabled {
+    color: @disabled_text@;
+}
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView {
     background: @popup_bg@;
@@ -346,23 +363,24 @@ QComboBox QAbstractItemView {
     outline: 0;
     selection-background-color: @selection_bg@;
 }
-QSpinBox::up-button {
+QSpinBox::up-button, QTimeEdit::up-button {
     subcontrol-origin: border; subcontrol-position: top right; width: 20px;
     background: @button_bg@;
     border-left: 1px solid @button_border@;
     border-top-right-radius: 9px;
 }
-QSpinBox::down-button {
+QSpinBox::down-button, QTimeEdit::down-button {
     subcontrol-origin: border; subcontrol-position: bottom right; width: 20px;
     background: @button_bg@;
     border-left: 1px solid @button_border@;
     border-bottom-right-radius: 9px;
 }
-QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QTimeEdit::up-button:hover, QTimeEdit::down-button:hover {
     background: @button_hover_bg@;
 }
-QSpinBox::up-arrow { image: url("@ICON_UP@"); width: 8px; height: 5px; }
-QSpinBox::down-arrow { image: url("@ICON_DOWN@"); width: 8px; height: 5px; }
+QSpinBox::up-arrow, QTimeEdit::up-arrow { image: url("@ICON_UP@"); width: 8px; height: 5px; }
+QSpinBox::down-arrow, QTimeEdit::down-arrow { image: url("@ICON_DOWN@"); width: 8px; height: 5px; }
 
 QCheckBox { spacing: 10px; }
 QCheckBox::indicator {

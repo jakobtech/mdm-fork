@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices
+from PyQt6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QHeaderView,
     QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-    QProgressBar, QPushButton, QSplitter, QToolButton, QTreeWidget,
+    QProgressBar, QPushButton, QSplitter, QSystemTrayIcon, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -21,6 +21,7 @@ from .add_dialog import AddLinksDialog
 from .glass import Backdrop, GlassCard, StatusPillDelegate
 from .logo import BrandMark, app_icon
 from .settings_dialog import SettingsDialog
+from .sparkline import SpeedSpark
 from .theme import stylesheet, theme_for
 
 STATUS_LABELS = {
@@ -69,6 +70,10 @@ class MainWindow(QMainWindow):
         self._filter = ("all", None)
         self._closing = False
         self._shutdown_pending = False
+        self._quitting = False
+        self._tray: QSystemTrayIcon | None = None
+        self._notified_errors: set[str] = set()
+        self._shortcuts: list[QShortcut] = []
 
         self.setWindowTitle(f"{APP_NAME} – Batch downloader")
         self.setWindowIcon(app_icon(self.theme))
@@ -77,6 +82,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._connect()
+        self._bind_shortcuts()
         self.engine.restore(load_queue())
         self._rebuild_table()
         self._rebuild_sidebar()
@@ -87,6 +93,7 @@ class MainWindow(QMainWindow):
         self._adapter_ticks = 0
         self._fill_adapter_combo()
         self._refresh_adapter()
+        self._build_tray()
         self._tick()
 
     # -- Layout -------------------------------------------------------------
@@ -107,11 +114,13 @@ class MainWindow(QMainWindow):
         self.log_label = QLabel("")
         self.solver_label = QLabel("")
         self.adapter_label = QLabel("")
+        self.schedule_label = QLabel("")
         status = self.statusBar()
         status.setSizeGripEnabled(False)
         status.addWidget(self.count_label)
         status.addWidget(self.log_label, 1)
         status.addWidget(self.solver_label)
+        status.addPermanentWidget(self.schedule_label)
         status.addPermanentWidget(self.adapter_label)
         status.addPermanentWidget(QLabel("Total:"))
         status.addPermanentWidget(self.speed_label)
@@ -225,6 +234,8 @@ class MainWindow(QMainWindow):
         action_row.addWidget(self._tool_button("Remove", self._remove))
         action_row.addWidget(self._tool_button("Open folder", self._open_folder))
         action_row.addStretch(1)
+        self.spark = SpeedSpark(self.theme)
+        action_row.addWidget(self.spark)
         right_layout.addWidget(actions)
 
         content = GlassCard()
@@ -285,6 +296,44 @@ class MainWindow(QMainWindow):
         if primary:
             button.setObjectName("primary")
         return button
+
+    def _bind_shortcuts(self) -> None:
+        """Keyboard control: Space pauses/resumes, Delete removes, Ctrl+O opens."""
+        def bind(key: str, slot, widget=None) -> None:
+            shortcut = QShortcut(QKeySequence(key), widget or self)
+            shortcut.setContext(
+                Qt.ShortcutContext.WidgetWithChildrenShortcut if widget is not None
+                else Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+            self._shortcuts.append(shortcut)
+
+        bind("Space", self._toggle_selected, self.tree)
+        bind("Delete", self._remove, self.tree)
+        bind("Esc", self.tree.clearSelection)
+        bind("Ctrl+O", self._open_folder)
+        bind("Ctrl+R", self._retry_failed)
+        self.tree.setToolTip(
+            "Shift/Ctrl selects several files · Space pauses or resumes · "
+            "Delete removes · Ctrl+O opens the folder")
+
+    def _toggle_selected(self) -> None:
+        """Space: pause what is running, resume what is not (or the whole list)."""
+        ids = self._selected_ids()
+        if not ids:
+            running = [job for job in self.engine.jobs.values()
+                       if job.status in ("downloading", "resolving", "queued", "retrying")]
+            if running:
+                self.engine.pause_all()
+            else:
+                self.engine.start_all()
+            return
+        running = any(self.engine.jobs[i].status in
+                      ("downloading", "resolving", "queued", "retrying") for i in ids)
+        for job_id in ids:
+            if running:
+                self.engine.pause(job_id)
+            else:
+                self.engine.resume(job_id)
 
     def _connect(self) -> None:
         self.engine.job_added.connect(self._on_job_added)
@@ -371,12 +420,23 @@ class MainWindow(QMainWindow):
         if bar is not None:
             bar.setValue(int(job.progress * 10))
             bar.setFormat(f"{job.progress:.0f} %")
+            self._paint_progress(bar, job.status)
         item.setText(4, f"{human_size(job.speed)}/s" if job.speed > 1024 else "–")
         item.setText(5, STATUS_LABELS.get(job.status, job.status))
         item.setForeground(
             5, QColor(self.theme.status.get(job.status, self.theme.tokens["muted"])))
         item.setToolTip(5, job.detail or job.error or "")
         item.setText(6, job.host)
+
+    def _paint_progress(self, bar: QProgressBar, status: str) -> None:
+        """Colour the bar by state when the theme asks for it (Mono does)."""
+        colour = self.theme.progress.get(status, "")
+        if bar.property("statusColour") == colour:
+            return
+        bar.setProperty("statusColour", colour)
+        bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background: {colour}; border-radius: 9px; }}"
+            if colour else "")
 
     def _update_row(self, job: Job) -> None:
         item = self._items.get(job.id)
@@ -671,6 +731,9 @@ class MainWindow(QMainWindow):
             5, StatusPillDelegate(self._selection_tint(), self.tree))
         self._rebuild_table()
         self._refresh_adapter()
+        self.spark.set_theme(self.theme)
+        if self._tray is not None:
+            self._tray.setIcon(app_icon(self.theme))
 
     def _settings(self) -> None:
         previous = (self.settings.adapter or "").strip()
@@ -812,17 +875,106 @@ class MainWindow(QMainWindow):
         self._adapter_ticks += 1
         if self._adapter_ticks % 7 == 0:
             self._refresh_adapter()
+        self._schedule_tick()
         jobs = list(self.engine.jobs.values())
         active = [j for j in jobs if j.status in ("downloading", "resolving")]
         finished = [j for j in jobs if j.status in ("done", "skipped")]
         failed = [j for j in jobs if j.status == "error"]
-        self.speed_label.setText(f"{human_size(self.engine.total_speed())}/s")
+        speed = self.engine.total_speed()
+        self.speed_label.setText(f"{human_size(speed)}/s")
+        self.spark.push(speed)
         self.count_label.setText(
             f"{len(jobs)} downloads · {len(active)} active · {len(finished)} done")
         self.list_count.setText("1 file" if len(jobs) == 1 else f"{len(jobs)} files")
         self.retry_button.setEnabled(bool(failed))
         self.retry_button.setText(
             f"Retry failed ({len(failed)})" if failed else "Retry failed")
+        self._update_tray(jobs, speed)
+        self._notify_errors(failed)
+
+    def _schedule_tick(self) -> None:
+        """Pause outside the download window and show what the window is doing."""
+        self.engine.check_schedule()
+        text = self.engine.window_text()
+        self.schedule_label.setText(text)
+        if text:
+            status = "downloading" if self.engine.window_is_open() else "paused"
+            self.schedule_label.setStyleSheet(
+                f"color: {self.theme.status[status]};")
+        else:
+            self.schedule_label.setStyleSheet("")
+
+    # -- Tray and notifications ---------------------------------------------
+    def _build_tray(self) -> None:
+        """A tray icon with the queue controls; skipped on systems without one."""
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(app_icon(self.theme), self)
+        tray.setToolTip(APP_NAME)
+        menu = QMenu()
+        menu.addAction("Show Vireo", self._show_window)
+        menu.addAction("Add links…", self._tray_add)
+        menu.addSeparator()
+        menu.addAction("Pause all", self.engine.pause_all)
+        menu.addAction("Resume all", self.engine.start_all)
+        menu.addSeparator()
+        menu.addAction("Quit", self._quit)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._tray_activated)
+        tray.show()
+        self._tray = tray
+
+    def _show_window(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _tray_add(self) -> None:
+        self._show_window()
+        self._add_links()
+
+    def _tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self._show_window()
+
+    def _quit(self) -> None:
+        self._quitting = True
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _notify(self, title: str, message: str,
+                icon=QSystemTrayIcon.MessageIcon.Information) -> None:
+        """One OS notification, when the system has a tray and the user wants them."""
+        if self._tray is None or not self.settings.notifications:
+            return
+        self._tray.showMessage(title, message, icon, 6000)
+
+    def _notify_errors(self, failed: list[Job]) -> None:
+        """Tell about each new failure once, not on every window tick."""
+        fresh = [job for job in failed if job.id not in self._notified_errors]
+        self._notified_errors.intersection_update({job.id for job in failed})
+        if not fresh or self._tray is None or not self.settings.notifications:
+            return
+        self._notified_errors.update(job.id for job in fresh)
+        title = ("1 download failed" if len(fresh) == 1
+                 else f"{len(fresh)} downloads failed")
+        message = fresh[0].error or "Open Vireo for details"
+        self._notify(title, message[:220], QSystemTrayIcon.MessageIcon.Warning)
+
+    def _update_tray(self, jobs: list[Job], speed: float) -> None:
+        if self._tray is None:
+            return
+        total = sum(job.size for job in jobs)
+        moved = sum(min(job.downloaded, job.size) for job in jobs if job.size)
+        percent = int(moved * 100 / total) if total else 0
+        self._tray.setToolTip(
+            f"{APP_NAME} – {percent} % · {human_size(speed)}/s")
 
     # -- Shutdown -----------------------------------------------------------
     # -- Shutdown -----------------------------------------------------------
@@ -830,6 +982,11 @@ class MainWindow(QMainWindow):
         """Every file is done – power the machine off if the user asked for it."""
         if self._closing or self._shutdown_pending:
             return
+        done = [job for job in self.engine.jobs.values()
+                if job.status in ("done", "skipped")]
+        size = human_size(sum(job.size for job in done))
+        self._notify("All downloads finished",
+                     f"{len(done)} files · {size}" if done else "The list is empty")
         if not self.settings.shutdown_when_done or not self.engine.jobs:
             return
         self._shutdown_pending = True
@@ -883,7 +1040,16 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Shutting the computer down ({used}) …", 8000)
 
     def closeEvent(self, event) -> None:
+        if (self._tray is not None and self.settings.close_to_tray
+                and not self._quitting):
+            self.hide()
+            self._notify(APP_NAME, "Vireo keeps downloading in the background.")
+            event.ignore()
+            return
+        self._quitting = True
         self._closing = True
+        if self._tray is not None:
+            self._tray.hide()
         try:
             self.engine.solver_state.disconnect()
             self.engine.log.disconnect()

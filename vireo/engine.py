@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import threading
 import time
@@ -13,7 +14,7 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from . import network, providers
 from . import integrity
 from .batch import plural_links
-from .segmented import SegmentedDownload, probe
+from .segmented import SegmentedDownload, probe, repair_holes
 from .single import download_single
 from .solver import TurnstileSolver
 
@@ -57,6 +58,7 @@ class Job:
     error: str = ""
     detail: str = ""
     resolved_url: str = ""
+    headers: dict = field(default_factory=dict)
     expected: tuple[str, str] | None = None
     hash_algo: str = ""
     hash: str = ""
@@ -89,6 +91,15 @@ class Job:
         }
 
 
+def _clock(value, fallback: dt.time) -> dt.time:
+    """A time from the settings (``"01:30"``), falling back to a default."""
+    try:
+        hour, minute = str(value).strip().split(":")[:2]
+        return dt.time(int(hour) % 24, int(minute) % 60)
+    except (AttributeError, TypeError, ValueError):
+        return fallback
+
+
 def _cancel_retry(job: Job) -> None:
     """Drop a pending automatic retry so it cannot start a removed job."""
     if job.retry_timer is not None:
@@ -114,6 +125,8 @@ class DownloadManager(QObject):
         self._paused_all = True
         self._finished_fired = False
         self._solver: TurnstileSolver | None = None
+        self._window_open = self.window_is_open()
+        self._window_paused: set[str] = set()
         self._wake.connect(self._schedule, Qt.ConnectionType.QueuedConnection)
 
     # -- Adding -------------------------------------------------------------
@@ -186,7 +199,7 @@ class DownloadManager(QObject):
 
     # -- Scheduling ---------------------------------------------------------
     def _schedule(self) -> None:
-        if self._paused_all:
+        if self._paused_all or not self._window_open:
             return
         with self._lock:
             active = sum(1 for j in self.jobs.values() if j.status in ACTIVE_STATES)
@@ -210,6 +223,87 @@ class DownloadManager(QObject):
         thread.start()
         self.job_updated.emit(job.id)
 
+    # -- Download window ----------------------------------------------------
+    def window(self) -> tuple[dt.time, dt.time] | None:
+        """The configured download window, or ``None`` when scheduling is off."""
+        if not self.settings.schedule_enabled:
+            return None
+        return (_clock(self.settings.schedule_from, dt.time(1, 0)),
+                _clock(self.settings.schedule_to, dt.time(7, 0)))
+
+    def window_is_open(self, now=None) -> bool:
+        """Is downloading allowed right now? A window may cross midnight."""
+        window = self.window()
+        if window is None:
+            return True
+        start, end = window
+        if isinstance(now, dt.datetime):
+            moment = now.time()
+        elif isinstance(now, dt.time):
+            moment = now
+        else:
+            moment = dt.datetime.now().time()
+        if start == end:
+            return True
+        if start < end:
+            return start <= moment < end
+        return moment >= start or moment < end
+
+    def window_text(self) -> str:
+        """Short status line for the footer: the window and whether it is open."""
+        window = self.window()
+        if window is None:
+            return ""
+        start, end = window
+        state = "open" if self.window_is_open() else "paused"
+        return f"Window {start:%H:%M}–{end:%H:%M} · {state}"
+
+    def check_schedule(self) -> bool:
+        """Pause outside the window and pick the work up again inside it."""
+        opens = self.window_is_open()
+        if opens != self._window_open:
+            self._window_open = opens
+            if opens:
+                self._resume_after_window()
+            else:
+                self._pause_for_window()
+        return opens
+
+    def _pause_for_window(self) -> None:
+        start, end = self.window() or (dt.time(1, 0), dt.time(7, 0))
+        label = f"{start:%H:%M}–{end:%H:%M}"
+        paused: list[str] = []
+        with self._lock:
+            for job in self.jobs.values():
+                if job.status in ACTIVE_STATES or job.status in ("queued", "retrying"):
+                    _cancel_retry(job)
+                    job.stop.set()
+                    job.status = "paused"
+                    job.speed = 0.0
+                    job.detail = f"Outside the download window ({label})"
+                    self._window_paused.add(job.id)
+                    paused.append(job.id)
+        for job_id in paused:
+            self.job_updated.emit(job_id)
+        if paused:
+            self.log.emit(f"Download window closed – paused {plural_links(len(paused))}")
+
+    def _resume_after_window(self) -> None:
+        with self._lock:
+            ids = list(self._window_paused)
+            self._window_paused.clear()
+            jobs = [self.jobs[i] for i in ids if i in self.jobs and self.jobs[i].status == "paused"]
+            for job in jobs:
+                job.stop.clear()
+                job.status = "queued"
+                job.detail = ""
+        for job in jobs:
+            self.job_updated.emit(job.id)
+        if jobs:
+            self.log.emit(f"Download window open – resuming {plural_links(len(jobs))}")
+        if not self._paused_all:
+            self._wake.emit()
+
     # -- Download -----------------------------------------------------------
     def _run(self, job: Job) -> None:
         try:
@@ -232,6 +326,7 @@ class DownloadManager(QObject):
                     return
             url, headers = self._resolve(job)
             job.resolved_url = url
+            job.headers = headers
             with self._lock:
                 job.status = "downloading"
                 job.detail = ""
@@ -258,6 +353,8 @@ class DownloadManager(QObject):
                     headers=headers,
                     should_stop=job.stop.is_set,
                     on_progress=lambda n: self._progress(job, n),
+                    bytes_per_second=self._limit,
+                    adaptive=bool(self.settings.adaptive_connections),
                 )
                 ok = download.run()
             else:
@@ -266,6 +363,7 @@ class DownloadManager(QObject):
                     should_stop=job.stop.is_set,
                     on_progress=lambda n: self._progress(job, n),
                     on_size=lambda n: self._set_size(job, n),
+                    bytes_per_second=self._limit,
                 )
 
             if ok:
@@ -290,6 +388,13 @@ class DownloadManager(QObject):
             self.job_updated.emit(job.id)
             self._note_all_finished()
             self._wake.emit()
+
+    def _limit(self) -> int:
+        """Current speed limit in bytes/s – read live, so changes apply at once."""
+        try:
+            return max(0, int(self.settings.speed_limit)) * 1024
+        except (TypeError, ValueError):
+            return 0
 
     def _note_all_finished(self) -> None:
         """Report once when every file in the list is really done.
@@ -395,7 +500,41 @@ class DownloadManager(QObject):
             name = integrity.label(algo)
             job.detail = f"{name} verified" if job.expected else f"{name}: {value}"
             return
+        # A full-size file with a wrong checksum is often only missing a few
+        # ranges; refetch just the empty blocks and check again before starting
+        # the whole download over.
+        if not job.stop.is_set() and self._repair(job):
+            ok, algo, value, problem = integrity.check(
+                job.dest, expected_size=job.size, expected=job.expected,
+                should_stop=job.stop.is_set,
+            )
+            job.hash_algo = algo
+            job.hash = value
+            if ok:
+                job.detail = f"{integrity.label(algo)} verified after a repair"
+                return
         self._fail(job, problem)
+
+    def _repair(self, job: Job) -> int:
+        """Refetch zero-filled ranges of a complete file; 0 when there is nothing."""
+        if not (job.expected and job.size):
+            return 0
+        try:
+            if os.path.getsize(job.dest) != job.size:
+                return 0
+        except OSError:
+            return 0
+        url = job.resolved_url or job.url
+        self._detail(job, "Repairing empty blocks...")
+        try:
+            done = repair_holes(url, job.dest, job.size, headers=job.headers,
+                                should_stop=job.stop.is_set)
+        except Exception as e:  # repair is best effort, the full download follows
+            self.log.emit(f"{job.filename}: repair failed ({e})")
+            return 0
+        if done:
+            self.log.emit(f"{job.filename}: refetched {done} bytes of empty blocks")
+        return done
 
     def _fail(self, job: Job, message: str) -> bool:
         """Record a failure – or queue the job again (Retry on Error).
@@ -512,6 +651,12 @@ class DownloadManager(QObject):
     # -- Controls -----------------------------------------------------------
     def start_all(self) -> None:
         self._paused_all = False
+        if not self._window_open and self.jobs:
+            window = self.window()
+            if window is not None:
+                start, end = window
+                self.log.emit(
+                    f"Waiting for the download window ({start:%H:%M}–{end:%H:%M})")
         with self._lock:
             for job in self.jobs.values():
                 if job.status in ("paused", "retrying"):

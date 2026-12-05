@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QTime
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-    QVBoxLayout,
+    QTimeEdit, QVBoxLayout,
 )
 
 from .. import network, power
@@ -13,12 +14,17 @@ from .glass import Backdrop, GlassCard
 from .theme import Theme, stylesheet, theme_for, themes
 
 
+def _time_from(value: str, fallback: QTime) -> QTime:
+    parsed = QTime.fromString(str(value or ""), "HH:mm")
+    return parsed if parsed.isValid() else fallback
+
+
 class SettingsDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(660)
+        self.setMinimumWidth(780)
 
         backdrop = Backdrop(theme_for(settings.theme), self)
         self._backdrop = backdrop
@@ -27,8 +33,8 @@ class SettingsDialog(QDialog):
         outer.addWidget(backdrop)
 
         root = QVBoxLayout(backdrop)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
+        root.setContentsMargins(20, 16, 20, 16)
+        root.setSpacing(10)
 
         head = QHBoxLayout()
         head.setSpacing(10)
@@ -62,8 +68,8 @@ class SettingsDialog(QDialog):
         # -- Downloads ------------------------------------------------------
         downloads = GlassCard()
         downloads_layout = QVBoxLayout(downloads)
-        downloads_layout.setContentsMargins(16, 14, 16, 16)
-        downloads_layout.setSpacing(12)
+        downloads_layout.setContentsMargins(15, 12, 15, 13)
+        downloads_layout.setSpacing(9)
 
         downloads_title = QLabel("DOWNLOADS")
         downloads_title.setObjectName("section")
@@ -71,7 +77,7 @@ class SettingsDialog(QDialog):
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(9)
+        grid.setVerticalSpacing(7)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
 
@@ -104,14 +110,71 @@ class SettingsDialog(QDialog):
         self.timeout.setToolTip(
             "How long the solver waits for a Turnstile token before showing the window")
         grid.addWidget(self.timeout, 2, 1)
+
+        grid.addWidget(QLabel("Speed limit"), 3, 0)
+        self.speed_limit = QSpinBox()
+        self.speed_limit.setRange(0, 1000000)
+        self.speed_limit.setSingleStep(256)
+        self.speed_limit.setSuffix(" KB/s")
+        self.speed_limit.setSpecialValueText("Unlimited")
+        self.speed_limit.setValue(max(0, int(settings.speed_limit)))
+        self.speed_limit.setToolTip(
+            "One budget for the whole app, in kilobytes per second. 0 means no "
+            "limit. A change applies to downloads that are already running.")
+        grid.addWidget(self.speed_limit, 3, 1)
+        self.adaptive_check = QCheckBox("Adaptive connections")
+        self.adaptive_check.setChecked(settings.adaptive_connections)
+        self.adaptive_check.setToolTip(
+            "Start with a few connections and add more only while the speed "
+            "keeps rising; a host that throttles made ranges gets fewer.")
+        grid.addWidget(self.adaptive_check, 3, 2, 1, 2)
         downloads_layout.addLayout(grid)
         root.addWidget(downloads)
+
+        # -- Schedule -------------------------------------------------------
+        schedule = GlassCard()
+        schedule_layout = QVBoxLayout(schedule)
+        schedule_layout.setContentsMargins(15, 12, 15, 13)
+        schedule_layout.setSpacing(8)
+
+        schedule_title = QLabel("SCHEDULE")
+        schedule_title.setObjectName("section")
+        schedule_layout.addWidget(schedule_title)
+
+        self.schedule_check = QCheckBox("Download only between")
+        self.schedule_check.setChecked(settings.schedule_enabled)
+        self.schedule_check.setToolTip(
+            "Outside this window every running download pauses and nothing new "
+            "starts; work picks itself up again when the window opens. A window "
+            "that crosses midnight (e.g. 23:00–07:00) works too.")
+        self.schedule_from = QTimeEdit()
+        self.schedule_from.setDisplayFormat("HH:mm")
+        self.schedule_from.setTime(_time_from(settings.schedule_from, QTime(1, 0)))
+        self.schedule_to = QTimeEdit()
+        self.schedule_to.setDisplayFormat("HH:mm")
+        self.schedule_to.setTime(_time_from(settings.schedule_to, QTime(7, 0)))
+        schedule_layout.addWidget(self.schedule_check)
+        schedule_row = QHBoxLayout()
+        schedule_row.setSpacing(8)
+        schedule_row.addWidget(self.schedule_from)
+        and_label = QLabel("and")
+        and_label.setObjectName("muted")
+        schedule_row.addWidget(and_label)
+        schedule_row.addWidget(self.schedule_to)
+        schedule_row.addStretch(1)
+        schedule_layout.addLayout(schedule_row)
+
+        schedule_hint = QLabel(
+            "Outside the window everything pauses and picks up again later.")
+        schedule_hint.setObjectName("muted")
+        schedule_hint.setWordWrap(True)
+        schedule_layout.addWidget(schedule_hint)
 
         # -- Network --------------------------------------------------------
         net = GlassCard()
         net_layout = QVBoxLayout(net)
-        net_layout.setContentsMargins(16, 14, 16, 16)
-        net_layout.setSpacing(10)
+        net_layout.setContentsMargins(15, 12, 15, 13)
+        net_layout.setSpacing(8)
 
         net_title = QLabel("NETWORK ADAPTER")
         net_title.setObjectName("section")
@@ -152,8 +215,8 @@ class SettingsDialog(QDialog):
         # -- Behaviour ------------------------------------------------------
         behaviour = GlassCard()
         behaviour_layout = QVBoxLayout(behaviour)
-        behaviour_layout.setContentsMargins(16, 14, 16, 16)
-        behaviour_layout.setSpacing(10)
+        behaviour_layout.setContentsMargins(15, 12, 15, 13)
+        behaviour_layout.setSpacing(7)
 
         behaviour_title = QLabel("BEHAVIOUR")
         behaviour_title.setObjectName("section")
@@ -169,7 +232,7 @@ class SettingsDialog(QDialog):
         behaviour_layout.addWidget(self.retry_check)
 
         self.shutdown_check = QCheckBox(
-            "Shut down the computer when every download has finished")
+            "Shut down the PC when everything is finished")
         self.shutdown_check.setChecked(settings.shutdown_when_done)
         self.shutdown_check.setToolTip(
             "Once the last file in the list is done, a window counts down from "
@@ -178,6 +241,20 @@ class SettingsDialog(QDialog):
             "retrying or failed file keeps the computer on. Works on Windows "
             "(shutdown /s) and Linux (systemctl poweroff).")
         behaviour_layout.addWidget(self.shutdown_check)
+
+        self.notify_check = QCheckBox("Show notifications when a download finishes or fails")
+        self.notify_check.setChecked(settings.notifications)
+        self.notify_check.setToolTip(
+            "Uses the system tray: a toast when a batch is finished and one when "
+            "files fail, so a download left running does not need watching.")
+        behaviour_layout.addWidget(self.notify_check)
+
+        self.tray_check = QCheckBox("Keep running in the tray when the window is closed")
+        self.tray_check.setChecked(settings.close_to_tray)
+        self.tray_check.setToolTip(
+            "Closing the window hides it instead of ending the app; downloads keep "
+            "going. Quit from the tray menu to really close Vireo.")
+        behaviour_layout.addWidget(self.tray_check)
 
         self.show_window = QCheckBox("Show solver browser window from the start")
         self.show_window.setChecked(settings.show_solver_window)
@@ -190,7 +267,12 @@ class SettingsDialog(QDialog):
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         behaviour_layout.addWidget(hint)
-        root.addWidget(behaviour)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(10)
+        bottom.addWidget(schedule, 4)
+        bottom.addWidget(behaviour, 5)
+        root.addLayout(bottom)
 
         # -- Buttons --------------------------------------------------------
         buttons = QHBoxLayout()
@@ -209,7 +291,14 @@ class SettingsDialog(QDialog):
         self.adapter.currentTextChanged.connect(self._update_adapter_state)
         self.require_check.toggled.connect(self._require_changed)
         self.theme.currentIndexChanged.connect(self._preview_theme)
+        self.schedule_check.toggled.connect(self._schedule_changed)
+        self._schedule_changed()
         self._fill_adapters(settings.adapter)
+
+    def _schedule_changed(self) -> None:
+        enabled = self.schedule_check.isChecked()
+        self.schedule_from.setEnabled(enabled)
+        self.schedule_to.setEnabled(enabled)
 
     # -- Theme --------------------------------------------------------------
     def _current_theme(self) -> Theme:
@@ -294,6 +383,13 @@ class SettingsDialog(QDialog):
         self.settings.connections = self.connections.value()
         self.settings.max_parallel = self.max_parallel.value()
         self.settings.solver_timeout = self.timeout.value()
+        self.settings.speed_limit = self.speed_limit.value()
+        self.settings.adaptive_connections = self.adaptive_check.isChecked()
+        self.settings.schedule_enabled = self.schedule_check.isChecked()
+        self.settings.schedule_from = self.schedule_from.time().toString("HH:mm")
+        self.settings.schedule_to = self.schedule_to.time().toString("HH:mm")
+        self.settings.notifications = self.notify_check.isChecked()
+        self.settings.close_to_tray = self.tray_check.isChecked()
         self.settings.show_solver_window = self.show_window.isChecked()
         self.settings.adapter = self._adapter_value()
         self.settings.require_adapter = self.require_check.isChecked()

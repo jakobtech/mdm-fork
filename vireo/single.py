@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 try:  # curl_cffi imitates a real Chrome fingerprint
     from curl_cffi import requests as curl_requests
@@ -14,8 +15,33 @@ import urllib.request
 from . import network
 
 
+class _Rate:
+    """Byte budget for a single connection; the limit may change while running."""
+
+    def __init__(self, bytes_per_second=0):
+        self.rate = bytes_per_second
+        self.next_time = time.monotonic()
+
+    def wait(self, n: int) -> None:
+        rate = self.rate() if callable(self.rate) else self.rate
+        try:
+            rate = max(0.0, float(rate))
+        except (TypeError, ValueError):
+            rate = 0.0
+        if rate <= 0:
+            self.next_time = time.monotonic()
+            return
+        now = time.monotonic()
+        start = max(now, self.next_time)
+        self.next_time = start + n / rate
+        delay = start - now
+        if delay > 0:
+            time.sleep(delay)
+
+
 def download_single(url: str, path: str, headers: dict | None = None, should_stop=None,
-                    on_progress=None, on_size=None, timeout: int = 60) -> bool:
+                    on_progress=None, on_size=None, timeout: int = 60,
+                    bytes_per_second=0) -> bool:
     """Download a file over one connection, resuming a partial file if present.
 
     Returns True on success, False when the download was cancelled.
@@ -26,6 +52,7 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
     headers = dict(headers or {})
 
     existing = os.path.getsize(path) if os.path.exists(path) else 0
+    rate = _Rate(bytes_per_second)
     req_headers = dict(headers)
     if existing:
         req_headers["Range"] = f"bytes={existing}-"
@@ -54,6 +81,7 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
                     f.write(chunk)
                     written += len(chunk)
                     on_progress(written)
+                    rate.wait(len(chunk))
             if total and written != total:
                 raise IOError(f"Incomplete download ({written} of {total} bytes)")
             return True
@@ -84,4 +112,5 @@ def download_single(url: str, path: str, headers: dict | None = None, should_sto
                 f.write(chunk)
                 written += len(chunk)
                 on_progress(written)
+                rate.wait(len(chunk))
     return True

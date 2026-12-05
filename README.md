@@ -20,10 +20,15 @@
 
 ## Features
 
-- **Two glass themes** – *Aurora* keeps the blue and violet acrylic look, *Mono* strips the app down to black and white; the logo, status pills and progress bars follow the choice. Both are drawn entirely by the app, so Windows, macOS and Linux look the same.
+- **Two glass themes** – *Aurora* keeps the blue and violet acrylic look, *Mono* strips the chrome down to black and white while keeping what matters readable: running is blue, done green, waiting amber and failed red, and the progress bar takes the same colour. The logo follows the choice. Both themes are drawn entirely by the app, so Windows, macOS and Linux look the same.
 - **One link or a hundred** – paste a single link or a whole list, one per line; the folder name is derived from the file names.
 - **Captcha solved for you** – Turnstile is cleared in a hidden Chrome; the window only shows up if a click is needed.
-- **Segmented and fast** – up to 16 connections per file, several downloads in parallel.
+- **Segmented and fast** – up to 16 connections per file, several downloads in parallel. With *Adaptive connections* Vireo starts with a few ranges and adds one only while the speed keeps rising, so a host that throttles parallel requests ends up with fewer connections. A speed limit in KB/s applies to the whole app and can be changed while downloads are running.
+- **An interruption never starts over** – ranged downloads write straight into their file and keep their progress in `<file>.segments.json`; a pause, a crash or a reboot continue exactly where each range stopped. Single-connection files resume from the byte they reached as long as the host supports ranges.
+- **Only when you want it** – a download window (for example 01:00–07:00) pauses everything outside it and picks the queue up again when it opens; a window that crosses midnight works too.
+- **Broken files are repaired first** – when a checksum fails on a complete file, Vireo refetches only the zero-filled ranges a dropped connection left behind and checks again before downloading the whole file anew.
+- **Speed at a glance** – a live sparkline next to the action buttons shows the last minute of total throughput, so a stalled host is visible without reading the counter.
+- **Keyboard and tray** – Shift/Ctrl selects several parts or games, Space pauses or resumes, Delete removes, Ctrl+O opens the folder, Ctrl+R retries failures. The tray icon offers the same controls, a progress tooltip and a notification when a batch finishes or a file fails.
 - **One row per game** – a batch shows up as a single row with its own total size and overall progress. Open it to see the single parts; new batches start collapsed.
 - **In control** – pause, resume and remove work for a part, a whole game or everything at once. Selecting a game and hitting **Remove** clears all of its parts in one step instead of one by one.
 - **Verified** – every finished file is checked for the right size and gets a SHA-256. Paste the checksums from the release page and a mismatch is reported as an error (with **Copy SHA-256** in the context menu). Files that are already in the folder are checked the same way and only skipped when they pass.
@@ -49,7 +54,7 @@
 | Add links | Settings |
 |:--:|:--:|
 | <img src="docs/screenshot-add.png" alt="Add links dialog" width="420"> | <img src="docs/screenshot-settings.png" alt="Settings dialog" width="330"> |
-| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Theme, connections, captcha timeout, retry on error, shut down when done, the adapter and the adapter lock.</sub> |
+| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Theme, speed and connections, captcha, schedule, notifications, tray, the adapter and the adapter lock.</sub> |
 
 ## Adapter lock
 
@@ -145,7 +150,8 @@ python tests/test_solver_integration.py  # real Chrome against a local fake host
 - Chrome or Chromium is needed for the captcha solver; without it plain downloads still work.
 - No torrent support.
 - Settings live in `%APPDATA%\Vireo` (Windows) and `~/.config/vireo` (Linux).
-- A wrong size or a wrong checksum makes the download fail instead of appearing as done – resume it to download the rest.
+- A wrong size or a wrong checksum makes the download fail instead of appearing as done – resume it to download the rest. A complete but corrupt file is first repaired block by block and only downloaded again when that does not fix the checksum.
+- A paused or interrupted download keeps its `.segments.json` next to the file; that is what lets it continue instead of starting over. Removing the download can delete both files.
 - A file that is already in the folder is checked by size and checksum before it is skipped; if the check fails, it is downloaded again.
 - “Shut down when every download has finished” only fires when nothing is left: a paused, queued, retrying or failed file keeps the PC on.
 - Only download content you have the rights to.
