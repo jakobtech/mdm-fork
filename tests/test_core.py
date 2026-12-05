@@ -20,8 +20,8 @@ from vireo import batch, providers
 from vireo.segmented import SegmentedDownload, probe
 from vireo.single import download_single
 
-# The built-in hosts are not spelled out in this repository; tests use them
-# through the module so the names never appear in the source.
+# The hosts the app ships with are read through the module, so the tests
+# follow the code instead of repeating the names.
 TOKEN_HOST, STEPS_HOST, HTMX_HOST = providers.RESOLVER_HOSTS
 FORM_HOST = providers.FORM_HOSTS[0]
 
@@ -39,8 +39,8 @@ def test_group_names():
     assert batch.group_name_for(["https://x.test/Spiel.r00"]) == "Spiel"
     assert batch.group_name_for(["https://x.test/Spiel.001"]) == "Spiel"
     assert batch.group_name_for(
-        ["https://x.test/SteamRIP-Game.part01.rar", "https://x.test/SteamRIP-Game.part02.rar"]
-    ) == "SteamRIP-Game"
+        ["https://x.test/Some-Game.part01.rar", "https://x.test/Some-Game.part02.rar"]
+    ) == "Some-Game"
 
     unrelated = batch.group_name_for(["https://x.test/a.zip", "https://x.test/b.zip"])
     assert unrelated.startswith("Downloads "), unrelated

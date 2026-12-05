@@ -9,14 +9,12 @@ Three classes of links:
 * ``form``     – countdown + form post on the page, no browser needed.
 * ``direct``   – everything else: a normal HTTP download.
 
-The hosts this app knows are stored encoded on purpose: the project does not
-spell out which sites it works with. ``solver.py`` picks the matching flow by
-the variant key from :func:`resolver_variant`.
+The hosts the app ships with are listed in plain text below. ``solver.py``
+picks the matching flow by the variant key from :func:`resolver_variant`.
 """
 
 from __future__ import annotations
 
-import base64
 import html
 import http.cookiejar
 import re
@@ -28,16 +26,11 @@ import urllib.request
 from . import network
 
 
-def _stored(value: str) -> str:
-    """Decode a built-in host name (see the module docstring)."""
-    return base64.b64decode(value.encode("ascii")).decode("ascii")
-
-
 # Hosts resolved by the Turnstile solver and the flow each one needs.
 _RESOLVER_HOSTS = {
-    _stored("ZnVja2luZ2Zhc3QuY28="): "token",   # Turnstile token -> POST /f/<id>/go
-    _stored("ZGF0YW5vZGVzLnRv"): "steps",      # button steps -> JSON url
-    _stored("Ynp6aHIudG8="): "htmx",           # htmx button -> HX-Redirect
+    "fuckingfast.co": "token",   # Turnstile token -> POST /f/<id>/go
+    "datanodes.to": "steps",     # button steps -> JSON url
+    "bzzhr.to": "htmx",          # htmx button -> HX-Redirect
 }
 RESOLVER_HOSTS = tuple(_RESOLVER_HOSTS)
 
@@ -46,7 +39,7 @@ DIRECT_AFTER_SOLVE_HOSTS = tuple(
     host for host, variant in _RESOLVER_HOSTS.items() if variant == "htmx")
 
 # Hosts with countdown + form (op=download2).
-FORM_HOSTS = (_stored("ZmlsZWtlZXBlci5uZXQ="),)
+FORM_HOSTS = ("filekeeper.net",)
 
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
