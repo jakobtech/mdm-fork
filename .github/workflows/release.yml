@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag for the release, for example v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencies
+        run: pip install -r requirements.txt pyinstaller
+      - name: Icon
+        run: python make_icon.py
+      - name: Build EXE
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name Vireo --icon docs/logo.ico
+          --collect-all nodriver --collect-all curl_cffi main.py
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Vireo ${TAG#v}" \
+              --notes "Single-file Windows build of Vireo: download **Vireo.exe** below and run it, there is nothing to install.
+
+          * Chrome or Edge must be installed for the captcha solver; plain downloads work without it.
+          * The binary is not code-signed, so Windows SmartScreen may ask you to confirm the first start (More info -> Run anyway).
+          * Settings and the queue live in %APPDATA%\\Vireo.
+
+          Only download content you have the rights to."
+          fi
+          gh release upload "$TAG" dist/Vireo.exe --clobber
