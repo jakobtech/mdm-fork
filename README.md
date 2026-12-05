@@ -19,14 +19,15 @@
 
 ## Features
 
+- **Glass interface** – translucent panels float over a soft gradient: the same acrylic look on Windows, macOS and Linux, drawn entirely by the app.
 - **One link or a hundred** – paste a single link or a whole list, one per line; the folder name is derived from the file names.
 - **Captcha solved for you** – Turnstile is cleared in a hidden Chrome; the window only shows up if a click is needed.
 - **Segmented and fast** – up to 16 connections per file, several downloads in parallel.
 - **One row per game** – a batch shows up as a single row with its own total size and overall progress. Open it to see the single parts; new batches start collapsed.
 - **In control** – pause, resume and remove work for a part, a whole game or everything at once. Selecting a game and hitting **Remove** clears all of its parts in one step instead of one by one.
 - **Verified** – every finished file is checked for the right size and gets a SHA-256. Paste the checksums from the release page and a mismatch is reported as an error (with **Copy SHA-256** in the context menu). Files that are already in the folder are checked the same way and only skipped when they pass.
-- **Locked to your adapter** – the adapter dropdown sits right in the toolbar. It is on the safe side by default: without a selected adapter **nothing is downloaded at all**, and if the chosen adapter disappears every transfer stops instead of falling back to the default route – no IP leak.
-- **Retry failed** – the button at the bottom queues every file that ended in an error again and downloads it once more.
+- **Locked to your adapter** – the adapter dropdown sits right in the header. It is on the safe side by default: without a selected adapter **nothing is downloaded at all**, and if the chosen adapter disappears every transfer stops instead of falling back to the default route – no IP leak.
+- **Retry failed** – the button above the list queues every file that ended in an error again and downloads it once more.
 - **Retry on error** – switch it on in the settings and a failed file is queued again by itself: the pause starts at 5 s, grows to 60 s and it keeps trying until the download works.
 - **Shut down when finished** – tick it in the settings and the PC powers itself off once the last file is done: a window counts down from 60 s and can still be cancelled. Works on Windows (`shutdown /s`) and Linux (`systemctl poweroff`). A paused, retrying or failed file keeps the computer on.
 
@@ -35,7 +36,7 @@
 <p align="center">
   <img src="docs/screenshot-main.png" alt="Main window with a running batch" width="880">
   <br>
-  <sub><b>Main window</b> – one row per game, its parts opened up underneath, each with progress, speed, status and host. The adapter sits in the toolbar; the footer retries failed files.</sub>
+  <sub><b>Main window</b> – one row per game, its parts opened up underneath, each with progress, speed, status and host. The adapter sits in the header; <b>Retry failed</b> sits above the list.</sub>
 </p>
 
 | Add links | Settings |
@@ -46,7 +47,7 @@
 ## Adapter lock
 
 Pick the adapter that should carry the traffic – your VPN interface, for example – either in the
-**adapter dropdown in the toolbar** or in **Settings → Network adapter**. The list shows every
+**adapter dropdown in the header** or in **Settings → Network adapter**. The list shows every
 interface found on the machine; you can also type a local IP address. From then on:
 
 - HTTP downloads, size probes and the page resolver bind their sockets to the adapter's address.

@@ -18,6 +18,7 @@ from ..batch import plural_links
 from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
 from .add_dialog import AddLinksDialog
+from .glass import Backdrop, GlassCard, StatusPillDelegate
 from .settings_dialog import SettingsDialog
 
 STATUS_LABELS = {
@@ -32,14 +33,14 @@ STATUS_LABELS = {
 }
 
 STATUS_COLORS = {
-    "queued": "#9aa1ad",
-    "retrying": "#f59e0b",
-    "resolving": "#f59e0b",
-    "downloading": "#3d7bf5",
-    "paused": "#f59e0b",
-    "done": "#22c55e",
-    "error": "#ef4444",
-    "skipped": "#9aa1ad",
+    "queued": "#93a0b8",
+    "retrying": "#ffb454",
+    "resolving": "#ffb454",
+    "downloading": "#7aa2ff",
+    "paused": "#ffb454",
+    "done": "#46dda0",
+    "error": "#ff7b8f",
+    "skipped": "#93a0b8",
 }
 
 FILTERS = [
@@ -78,8 +79,8 @@ class MainWindow(QMainWindow):
         self._shutdown_pending = False
 
         self.setWindowTitle(f"{APP_NAME} – Batch downloader")
-        self.resize(1180, 720)
-        self.setMinimumSize(900, 520)
+        self.resize(1200, 760)
+        self.setMinimumSize(1000, 560)
 
         self._build_ui()
         self._connect()
@@ -97,51 +98,105 @@ class MainWindow(QMainWindow):
 
     # -- Layout -------------------------------------------------------------
     def _build_ui(self) -> None:
-        central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        backdrop = Backdrop()
+        root = QVBoxLayout(backdrop)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header())
+        root.addWidget(self._build_body(), 1)
+        self.setCentralWidget(backdrop)
 
-        toolbar = QWidget()
-        toolbar.setObjectName("toolbar")
-        bar_layout = QHBoxLayout(toolbar)
-        bar_layout.setContentsMargins(12, 8, 12, 8)
-        bar_layout.setSpacing(6)
+        self.speed_label = QLabel("0 B/s")
+        self.speed_label.setMinimumWidth(110)
+        self.speed_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.count_label = QLabel("0 downloads")
+        self.log_label = QLabel("")
+        self.solver_label = QLabel("")
+        self.adapter_label = QLabel("")
+        status = self.statusBar()
+        status.setSizeGripEnabled(False)
+        status.addWidget(self.count_label)
+        status.addWidget(self.log_label, 1)
+        status.addWidget(self.solver_label)
+        status.addPermanentWidget(self.adapter_label)
+        status.addPermanentWidget(QLabel("Total:"))
+        status.addPermanentWidget(self.speed_label)
 
-        bar_layout.addWidget(self._tool_button("+  Add links", self._add_links, primary=True))
-        bar_layout.addSpacing(6)
-        bar_layout.addWidget(self._tool_button("Start", self._start))
-        bar_layout.addWidget(self._tool_button("Pause", self._pause))
-        bar_layout.addWidget(self._tool_button("Remove", self._remove))
-        bar_layout.addWidget(self._tool_button("Open folder", self._open_folder))
-        bar_layout.addStretch(1)
-        adapter_caption = QLabel("Adapter")
-        adapter_caption.setObjectName("muted")
-        bar_layout.addWidget(adapter_caption)
+    def _build_header(self) -> QWidget:
+        """App mark, the adapter chip and settings in one floating glass bar."""
+        area = QWidget()
+        outer = QVBoxLayout(area)
+        outer.setContentsMargins(16, 16, 16, 0)
+        outer.setSpacing(0)
+
+        bar = GlassCard()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(14, 10, 14, 10)
+        row.setSpacing(12)
+
+        mark = QLabel("V")
+        mark.setObjectName("brand")
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setFixedSize(36, 36)
+        row.addWidget(mark)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        title = QLabel(APP_NAME)
+        title.setObjectName("appTitle")
+        subtitle = QLabel("Batch downloader with an adapter lock")
+        subtitle.setObjectName("appSubtitle")
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        row.addLayout(titles)
+        row.addStretch(1)
+
+        chip = GlassCard(object_name="chip")
+        chip_row = QHBoxLayout(chip)
+        chip_row.setContentsMargins(12, 4, 6, 4)
+        chip_row.setSpacing(8)
+        caption = QLabel("ADAPTER")
+        caption.setObjectName("section")
+        chip_row.addWidget(caption)
         self.adapter_combo = QComboBox()
-        self.adapter_combo.setMinimumWidth(210)
+        self.adapter_combo.setMinimumWidth(215)
         self.adapter_combo.setToolTip(
             "Every connection is bound to this interface. Nothing is downloaded "
             "while no adapter is selected.")
-        bar_layout.addWidget(self.adapter_combo)
-        bar_layout.addSpacing(6)
-        bar_layout.addWidget(self._tool_button("Settings", self._settings))
-        layout.addWidget(toolbar)
+        chip_row.addWidget(self.adapter_combo)
+        row.addWidget(chip)
+
+        row.addWidget(self._tool_button("Settings", self._settings))
+        outer.addWidget(bar)
+        return area
+
+    def _build_body(self) -> QWidget:
+        area = QWidget()
+        outer = QHBoxLayout(area)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(0)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(12)
+        splitter.setChildrenCollapsible(False)
 
-        side = QWidget()
+        # -- Sidebar --------------------------------------------------------
+        side = GlassCard()
+        side.setMinimumWidth(210)
+        side.setMaximumWidth(340)
         side_layout = QVBoxLayout(side)
-        side_layout.setContentsMargins(0, 0, 0, 0)
-        side_layout.setSpacing(0)
+        side_layout.setContentsMargins(10, 14, 10, 12)
+        side_layout.setSpacing(4)
 
-        header = QLabel("DOWNLOADS")
-        header.setObjectName("sideHeader")
+        header = QLabel("LIBRARY")
+        header.setObjectName("section")
+        header.setContentsMargins(8, 0, 0, 0)
         side_layout.addWidget(header)
 
         self.filters = QListWidget()
-        self.filters.setFixedWidth(205)
-        self.filters.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.filters.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for key, label in FILTERS:
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, (key, None))
@@ -149,67 +204,87 @@ class MainWindow(QMainWindow):
         self.filters.setCurrentRow(0)
         side_layout.addWidget(self.filters, 1)
 
-        groups_header = QLabel("GROUPS / FOLDERS")
-        groups_header.setObjectName("sideHeader")
+        groups_header = QLabel("GROUPS")
+        groups_header.setObjectName("section")
+        groups_header.setContentsMargins(8, 10, 0, 0)
         side_layout.addWidget(groups_header)
 
         self.groups = QListWidget()
         self.groups.setObjectName("groups")
-        self.groups.setFixedHeight(210)
-        self.groups.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.groups.setFixedHeight(190)
+        self.groups.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_layout.addWidget(self.groups)
         splitter.addWidget(side)
+
+        # -- Downloads ------------------------------------------------------
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(12)
+
+        actions = GlassCard()
+        action_row = QHBoxLayout(actions)
+        action_row.setContentsMargins(12, 10, 12, 10)
+        action_row.setSpacing(8)
+        action_row.addWidget(
+            self._tool_button("+  Add links", self._add_links, primary=True))
+        action_row.addSpacing(4)
+        action_row.addWidget(self._tool_button("Start", self._start))
+        action_row.addWidget(self._tool_button("Pause", self._pause))
+        action_row.addWidget(self._tool_button("Remove", self._remove))
+        action_row.addWidget(self._tool_button("Open folder", self._open_folder))
+        action_row.addStretch(1)
+        right_layout.addWidget(actions)
+
+        content = GlassCard()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(10, 12, 10, 10)
+        content_layout.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(6, 0, 4, 0)
+        head.setSpacing(10)
+        list_title = QLabel("Downloads")
+        list_title.setObjectName("h2")
+        head.addWidget(list_title)
+        self.list_count = QLabel("0 files")
+        self.list_count.setObjectName("muted")
+        head.addWidget(self.list_count)
+        head.addStretch(1)
+        self.retry_button = QPushButton("Retry failed")
+        self.retry_button.setEnabled(False)
+        self.retry_button.setToolTip("Download every file that ended in an error again")
+        self.retry_button.clicked.connect(self._retry_failed)
+        head.addWidget(self.retry_button)
+        content_layout.addLayout(head)
 
         # One row per game; its parts sit inside and only show when it is opened.
         self.tree = QTreeWidget()
         self.tree.setColumnCount(len(self.COLUMNS))
         self.tree.setHeaderLabels(self.COLUMNS)
         self.tree.setRootIsDecorated(True)
-        self.tree.setIndentation(18)
+        self.tree.setIndentation(14)
         self.tree.setAnimated(True)
         self.tree.setUniformRowHeights(True)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.setItemDelegateForColumn(5, StatusPillDelegate(self.tree))
 
         header_view = self.tree.header()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for index, width in ((1, 120), (2, 90), (3, 165), (4, 95), (5, 135), (6, 125)):
+        for index, width in ((1, 72), (2, 70), (3, 144), (4, 82), (5, 138), (6, 92)):
             header_view.setSectionResizeMode(index, QHeaderView.ResizeMode.Fixed)
             self.tree.setColumnWidth(index, width)
-        splitter.addWidget(self.tree)
-        splitter.setSizes([205, 975])
-        splitter.setChildrenCollapsible(False)
-        layout.addWidget(splitter, 1)
+        content_layout.addWidget(self.tree, 1)
+        right_layout.addWidget(content, 1)
 
-        footer = QWidget()
-        footer.setObjectName("footer")
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(12, 7, 12, 7)
-        footer_layout.setSpacing(8)
-        self.retry_button = QPushButton("Retry failed")
-        self.retry_button.setEnabled(False)
-        self.retry_button.setToolTip("Download every file that ended in an error again")
-        self.retry_button.clicked.connect(self._retry_failed)
-        footer_layout.addStretch(1)
-        footer_layout.addWidget(self.retry_button)
-        layout.addWidget(footer)
-        self.setCentralWidget(central)
-
-        self.speed_label = QLabel("0 B/s")
-        self.speed_label.setMinimumWidth(110)
-        self.speed_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.count_label = QLabel("0 downloads")
-        self.log_label = QLabel("")
-        self.solver_label = QLabel("")
-        self.adapter_label = QLabel("")
-        self.statusBar().addWidget(self.count_label)
-        self.statusBar().addWidget(self.log_label, 1)
-        self.statusBar().addWidget(self.solver_label)
-        self.statusBar().addPermanentWidget(self.adapter_label)
-        self.statusBar().addPermanentWidget(QLabel("Total:"))
-        self.statusBar().addPermanentWidget(self.speed_label)
+        splitter.addWidget(right)
+        splitter.setSizes([230, 940])
+        outer.addWidget(splitter)
+        return area
 
     def _tool_button(self, text: str, slot, primary: bool = False) -> QToolButton:
         button = QToolButton()
@@ -376,7 +451,7 @@ class MainWindow(QMainWindow):
         elif counts["retrying"]:
             color = STATUS_COLORS["retrying"]
         else:
-            color = "#9aa1ad"
+            color = "#93a0b8"
         return " · ".join(labels[:2]) or "–", color
 
     @staticmethod
@@ -661,19 +736,19 @@ class MainWindow(QMainWindow):
         if not adapter:
             if self.settings.require_adapter:
                 self.adapter_label.setText("Adapter: none – downloads blocked")
-                self.adapter_label.setStyleSheet("color: #ef4444;")
+                self.adapter_label.setStyleSheet("color: #ff7b8f;")
             else:
                 self.adapter_label.setText("Adapter: default route")
-                self.adapter_label.setStyleSheet("color: #9aa1ad;")
+                self.adapter_label.setStyleSheet("color: #93a0b8;")
             return
         try:
             address = network.resolve(adapter)
         except network.AdapterError:
             self.adapter_label.setText(f"Adapter: {adapter} – unavailable")
-            self.adapter_label.setStyleSheet("color: #ef4444;")
+            self.adapter_label.setStyleSheet("color: #ff7b8f;")
             return
         self.adapter_label.setText(f"Adapter: {adapter} · {address}")
-        self.adapter_label.setStyleSheet("color: #22c55e;")
+        self.adapter_label.setStyleSheet("color: #46dda0;")
 
     def _context_menu(self, position) -> None:
         ids = self._selected_ids()
@@ -731,6 +806,7 @@ class MainWindow(QMainWindow):
         self.speed_label.setText(f"{human_size(self.engine.total_speed())}/s")
         self.count_label.setText(
             f"{len(jobs)} downloads · {len(active)} active · {len(finished)} done")
+        self.list_count.setText("1 file" if len(jobs) == 1 else f"{len(jobs)} files")
         self.retry_button.setEnabled(bool(failed))
         self.retry_button.setText(
             f"Retry failed ({len(failed)})" if failed else "Retry failed")

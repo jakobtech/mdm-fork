@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .. import batch, integrity
+from .glass import Backdrop, GlassCard
 
 
 class AddLinksDialog(QDialog):
@@ -20,11 +21,16 @@ class AddLinksDialog(QDialog):
         self._urls: list[str] = []
         self._hashes: dict[str, tuple[str, str]] = {}
         self.setWindowTitle("Add links")
-        self.setMinimumWidth(760)
+        self.setMinimumWidth(780)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(10)
+        backdrop = Backdrop(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(backdrop)
+
+        root = QVBoxLayout(backdrop)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
 
         heading = QLabel("Add links")
         heading.setObjectName("h1")
@@ -38,46 +44,69 @@ class AddLinksDialog(QDialog):
         root.addWidget(heading)
         root.addWidget(sub)
 
+        # -- Links ----------------------------------------------------------
+        links_card = GlassCard()
+        links_layout = QVBoxLayout(links_card)
+        links_layout.setContentsMargins(16, 14, 16, 14)
+        links_layout.setSpacing(10)
+
+        links_title = QLabel("LINKS")
+        links_title.setObjectName("section")
+        links_layout.addWidget(links_title)
+
         self.links = QPlainTextEdit()
-        self.links.setMinimumHeight(200)
+        self.links.setMinimumHeight(170)
         self.links.setPlaceholderText(
             "https://example.com/game/part1\n"
             "https://example.com/game/part2\n"
             "https://example.com/game/part3"
         )
-        root.addWidget(self.links, 1)
+        links_layout.addWidget(self.links, 1)
 
         self.info = QLabel("No links yet")
         self.info.setObjectName("muted")
-        root.addWidget(self.info)
+        links_layout.addWidget(self.info)
+        root.addWidget(links_card, 1)
 
-        form = QGridLayout()
-        form.setColumnStretch(1, 1)
-        form.setVerticalSpacing(8)
+        # -- Destination ----------------------------------------------------
+        target = GlassCard()
+        form = QVBoxLayout(target)
+        form.setContentsMargins(16, 14, 16, 16)
+        form.setSpacing(10)
 
-        form.addWidget(QLabel("Target folder"), 0, 0)
+        target_title = QLabel("DESTINATION")
+        target_title.setObjectName("section")
+        form.addWidget(target_title)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(9)
+        grid.setColumnStretch(1, 1)
+
+        grid.addWidget(QLabel("Target folder"), 0, 0)
         self.dir_edit = QLineEdit(settings.download_dir)
         self.dir_edit.setCursorPosition(0)
         browse = QPushButton("Change\u2026")
         browse.clicked.connect(self._browse)
-        form.addWidget(self.dir_edit, 0, 1)
-        form.addWidget(browse, 0, 2)
+        grid.addWidget(self.dir_edit, 0, 1)
+        grid.addWidget(browse, 0, 2)
 
-        self.auto_check = QCheckBox("Create subfolder automatically")
-        self.auto_check.setChecked(True)
-        form.addWidget(self.auto_check, 1, 0, 1, 3)
-
-        form.addWidget(QLabel("Folder name"), 2, 0)
+        grid.addWidget(QLabel("Folder name"), 1, 0)
         self.folder_edit = QLineEdit()
         auto_btn = QPushButton("Name from links")
         auto_btn.clicked.connect(self._auto_name)
-        form.addWidget(self.folder_edit, 2, 1)
-        form.addWidget(auto_btn, 2, 2)
+        grid.addWidget(self.folder_edit, 1, 1)
+        grid.addWidget(auto_btn, 1, 2)
+        form.addLayout(grid)
+
+        self.auto_check = QCheckBox("Create subfolder automatically")
+        self.auto_check.setChecked(True)
+        form.addWidget(self.auto_check)
 
         self.skip_check = QCheckBox("Skip existing files")
         self.skip_check.setChecked(settings.skip_existing)
-        form.addWidget(self.skip_check, 3, 0, 1, 3)
-        root.addLayout(form)
+        form.addWidget(self.skip_check)
+        root.addWidget(target)
 
         self.preview = QLabel("")
         self.preview.setObjectName("preview")
@@ -85,6 +114,7 @@ class AddLinksDialog(QDialog):
         root.addWidget(self.preview)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)

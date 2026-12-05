@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .. import network, power
+from .glass import Backdrop, GlassCard
 
 
 class SettingsDialog(QDialog):
@@ -15,27 +16,50 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(660)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
+        backdrop = Backdrop(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(backdrop)
+
+        root = QVBoxLayout(backdrop)
+        root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
         heading = QLabel("Settings")
         heading.setObjectName("h1")
+        sub = QLabel(
+            "How downloads run, which interface carries them, and what happens "
+            "when the list is finished.")
+        sub.setObjectName("muted")
+        sub.setWordWrap(True)
         root.addWidget(heading)
+        root.addWidget(sub)
+
+        # -- Downloads ------------------------------------------------------
+        downloads = GlassCard()
+        downloads_layout = QVBoxLayout(downloads)
+        downloads_layout.setContentsMargins(16, 14, 16, 16)
+        downloads_layout.setSpacing(12)
+
+        downloads_title = QLabel("DOWNLOADS")
+        downloads_title.setObjectName("section")
+        downloads_layout.addWidget(downloads_title)
 
         grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(9)
         grid.setColumnStretch(1, 1)
-        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(3, 1)
 
         grid.addWidget(QLabel("Default target folder"), 0, 0)
         self.dir_edit = QLineEdit(settings.download_dir)
         self.dir_edit.setCursorPosition(0)
         browse = QPushButton("Change…")
         browse.clicked.connect(self._browse)
-        grid.addWidget(self.dir_edit, 0, 1)
-        grid.addWidget(browse, 0, 2)
+        grid.addWidget(self.dir_edit, 0, 1, 1, 2)
+        grid.addWidget(browse, 0, 3)
 
         grid.addWidget(QLabel("Connections per download"), 1, 0)
         self.connections = QSpinBox()
@@ -44,22 +68,38 @@ class SettingsDialog(QDialog):
         self.connections.setToolTip("1 = single connection, more = segmented download")
         grid.addWidget(self.connections, 1, 1)
 
-        grid.addWidget(QLabel("Parallel downloads"), 2, 0)
+        grid.addWidget(QLabel("Parallel downloads"), 1, 2)
         self.max_parallel = QSpinBox()
         self.max_parallel.setRange(1, 8)
         self.max_parallel.setValue(settings.max_parallel)
-        grid.addWidget(self.max_parallel, 2, 1)
+        grid.addWidget(self.max_parallel, 1, 3)
 
-        grid.addWidget(QLabel("Captcha timeout"), 3, 0)
+        grid.addWidget(QLabel("Captcha timeout"), 2, 0)
         self.timeout = QSpinBox()
         self.timeout.setRange(5, 120)
         self.timeout.setSuffix(" s")
         self.timeout.setValue(settings.solver_timeout)
         self.timeout.setToolTip(
             "How long the solver waits for a Turnstile token before showing the window")
-        grid.addWidget(self.timeout, 3, 1)
+        grid.addWidget(self.timeout, 2, 1)
+        downloads_layout.addLayout(grid)
+        root.addWidget(downloads)
 
-        grid.addWidget(QLabel("Network adapter"), 4, 0)
+        # -- Network --------------------------------------------------------
+        net = GlassCard()
+        net_layout = QVBoxLayout(net)
+        net_layout.setContentsMargins(16, 14, 16, 16)
+        net_layout.setSpacing(10)
+
+        net_title = QLabel("NETWORK ADAPTER")
+        net_title.setObjectName("section")
+        net_layout.addWidget(net_title)
+
+        net_grid = QGridLayout()
+        net_grid.setHorizontalSpacing(12)
+        net_grid.setVerticalSpacing(8)
+        net_grid.setColumnStretch(1, 1)
+        net_grid.addWidget(QLabel("Network adapter"), 0, 0)
         self.adapter = QComboBox()
         self.adapter.setEditable(True)
         self.adapter.setToolTip(
@@ -68,29 +108,43 @@ class SettingsDialog(QDialog):
             "falling back to the default route.")
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(lambda: self._fill_adapters(self._adapter_value()))
-        grid.addWidget(self.adapter, 4, 1)
-        grid.addWidget(refresh, 4, 2)
+        net_grid.addWidget(self.adapter, 0, 1)
+        net_grid.addWidget(refresh, 0, 2)
+        net_layout.addLayout(net_grid)
 
         self.adapter_state = QLabel("")
         self.adapter_state.setWordWrap(True)
-        grid.addWidget(self.adapter_state, 5, 1, 1, 2)
-        root.addLayout(grid)
+        net_layout.addWidget(self.adapter_state)
 
         self.require_check = QCheckBox(
             "Never download without a selected adapter (recommended)")
         self.require_check.setChecked(settings.require_adapter)
         self.require_check.setToolTip(
             "While this is on, no byte is transferred until an adapter is picked – "
-            "there is no silent fallback to the default route.")
-        root.addWidget(self.require_check)
+            "there is no silent fallback to the default route. Pick your VPN "
+            "adapter to pin the app to it: a dropped tunnel stops every transfer "
+            "instead of leaking your real IP address.")
+        net_layout.addWidget(self.require_check)
+        root.addWidget(net)
 
-        self.retry_check = QCheckBox("Retry on error – keep trying until the download works")
+        # -- Behaviour ------------------------------------------------------
+        behaviour = GlassCard()
+        behaviour_layout = QVBoxLayout(behaviour)
+        behaviour_layout.setContentsMargins(16, 14, 16, 16)
+        behaviour_layout.setSpacing(10)
+
+        behaviour_title = QLabel("BEHAVIOUR")
+        behaviour_title.setObjectName("section")
+        behaviour_layout.addWidget(behaviour_title)
+
+        self.retry_check = QCheckBox(
+            "Retry on error – keep trying until the download works")
         self.retry_check.setChecked(settings.retry_on_error)
         self.retry_check.setToolTip(
             "A failed file is queued again on its own instead of waiting for the "
             "“Retry failed” button. The pause between attempts starts at 5 s and "
             "grows to 60 s; the file is tried again until it downloads.")
-        root.addWidget(self.retry_check)
+        behaviour_layout.addWidget(self.retry_check)
 
         self.shutdown_check = QCheckBox(
             "Shut down the computer when every download has finished")
@@ -101,32 +155,24 @@ class SettingsDialog(QDialog):
             "can still be cancelled. Everything has to be finished: a paused, "
             "retrying or failed file keeps the computer on. Works on Windows "
             "(shutdown /s) and Linux (systemctl poweroff).")
-        root.addWidget(self.shutdown_check)
+        behaviour_layout.addWidget(self.shutdown_check)
 
         self.show_window = QCheckBox("Show solver browser window from the start")
         self.show_window.setChecked(settings.show_solver_window)
-        root.addWidget(self.show_window)
+        self.show_window.setToolTip(
+            "The solver needs Chrome or Chromium on the system. Normally the "
+            "browser works invisibly and only appears when a challenge needs a click.")
+        behaviour_layout.addWidget(self.show_window)
 
-        hint = QLabel(
-            "The captcha solver needs Chrome or Chromium on the system. "
-            "Normally the browser works invisibly and only appears when a "
-            "challenge needs a click."
-        )
+        hint = QLabel("The solver needs Chrome or Chromium on the system.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        root.addWidget(hint)
+        behaviour_layout.addWidget(hint)
+        root.addWidget(behaviour)
 
-        adapter_hint = QLabel(
-            "Pick your VPN adapter to pin the app to it. With the switch above on, "
-            "nothing is downloaded until an adapter is selected, and the app refuses "
-            "to send anything as soon as that adapter disappears – so neither a "
-            "forgotten selection nor a dropped tunnel can leak your real IP address."
-        )
-        adapter_hint.setObjectName("muted")
-        adapter_hint.setWordWrap(True)
-        root.addWidget(adapter_hint)
-
+        # -- Buttons --------------------------------------------------------
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
@@ -178,20 +224,20 @@ class SettingsDialog(QDialog):
             if self.require_check.isChecked():
                 self.adapter_state.setText(
                     "No adapter selected – nothing is downloaded until you pick one.")
-                self.adapter_state.setStyleSheet("color: #ef4444;")
+                self.adapter_state.setStyleSheet("color: #ff7b8f;")
             else:
                 self.adapter_state.setText("Traffic uses the default route.")
-                self.adapter_state.setStyleSheet("color: #9aa1ad;")
+                self.adapter_state.setStyleSheet("color: #93a0b8;")
             return
         try:
             address = network.resolve(value)
         except network.AdapterError as e:
             self.adapter_state.setText(str(e))
-            self.adapter_state.setStyleSheet("color: #ef4444;")
+            self.adapter_state.setStyleSheet("color: #ff7b8f;")
             return
         self.adapter_state.setText(
             f"Usable – local address {address}. Everything is bound to it.")
-        self.adapter_state.setStyleSheet("color: #22c55e;")
+        self.adapter_state.setStyleSheet("color: #46dda0;")
 
     # -- Actions ------------------------------------------------------------
     def _browse(self) -> None:
