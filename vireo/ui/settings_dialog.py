@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+    QVBoxLayout,
 )
 
 from .. import network, power
 from .glass import Backdrop, GlassCard
+from .theme import Theme, stylesheet, theme_for, themes
 
 
 class SettingsDialog(QDialog):
@@ -18,7 +20,8 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         self.setMinimumWidth(660)
 
-        backdrop = Backdrop(self)
+        backdrop = Backdrop(theme_for(settings.theme), self)
+        self._backdrop = backdrop
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(backdrop)
@@ -27,14 +30,33 @@ class SettingsDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
+        head = QHBoxLayout()
+        head.setSpacing(10)
         heading = QLabel("Settings")
         heading.setObjectName("h1")
+        head.addWidget(heading)
+        head.addStretch(1)
+        theme_label = QLabel("Theme")
+        theme_label.setObjectName("muted")
+        head.addWidget(theme_label)
+        self.theme = QComboBox()
+        self.theme.setMinimumWidth(190)
+        self.theme.setToolTip(
+            "Aurora keeps the blue and violet glass; Mono strips the app down to "
+            "black and white. Both use the same translucent panels. Takes effect "
+            "when you save.")
+        for option in themes():
+            self.theme.addItem(option.label, option.key)
+        self.theme.setCurrentIndex(
+            max(0, self.theme.findData(theme_for(settings.theme).key)))
+        head.addWidget(self.theme)
+        root.addLayout(head)
+
         sub = QLabel(
             "How downloads run, which interface carries them, and what happens "
             "when the list is finished.")
         sub.setObjectName("muted")
         sub.setWordWrap(True)
-        root.addWidget(heading)
         root.addWidget(sub)
 
         # -- Downloads ------------------------------------------------------
@@ -186,7 +208,28 @@ class SettingsDialog(QDialog):
 
         self.adapter.currentTextChanged.connect(self._update_adapter_state)
         self.require_check.toggled.connect(self._require_changed)
+        self.theme.currentIndexChanged.connect(self._preview_theme)
         self._fill_adapters(settings.adapter)
+
+    # -- Theme --------------------------------------------------------------
+    def _current_theme(self) -> Theme:
+        return theme_for(str(self.theme.currentData() or self.settings.theme))
+
+    def _apply(self, theme: Theme) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(stylesheet(theme))
+        self._backdrop.set_theme(theme)
+
+    def _preview_theme(self) -> None:
+        """Show the picked theme right away, while the dialog is still open."""
+        self._apply(self._current_theme())
+        self._update_adapter_state()
+
+    def reject(self) -> None:
+        """Cancel keeps the look the window had before."""
+        self._apply(theme_for(self.settings.theme))
+        super().reject()
 
     # -- Adapter ------------------------------------------------------------
     def _fill_adapters(self, selected: str) -> None:
@@ -220,24 +263,25 @@ class SettingsDialog(QDialog):
 
     def _update_adapter_state(self) -> None:
         value = self._adapter_value()
+        theme = self._current_theme()
         if not value:
             if self.require_check.isChecked():
                 self.adapter_state.setText(
                     "No adapter selected – nothing is downloaded until you pick one.")
-                self.adapter_state.setStyleSheet("color: #ff7b8f;")
+                self.adapter_state.setStyleSheet(f"color: {theme.status['error']};")
             else:
                 self.adapter_state.setText("Traffic uses the default route.")
-                self.adapter_state.setStyleSheet("color: #93a0b8;")
+                self.adapter_state.setStyleSheet(f"color: {theme.tokens['muted']};")
             return
         try:
             address = network.resolve(value)
         except network.AdapterError as e:
             self.adapter_state.setText(str(e))
-            self.adapter_state.setStyleSheet("color: #ff7b8f;")
+            self.adapter_state.setStyleSheet(f"color: {theme.status['error']};")
             return
         self.adapter_state.setText(
             f"Usable – local address {address}. Everything is bound to it.")
-        self.adapter_state.setStyleSheet("color: #46dda0;")
+        self.adapter_state.setStyleSheet(f"color: {theme.status['done']};")
 
     # -- Actions ------------------------------------------------------------
     def _browse(self) -> None:
@@ -255,6 +299,7 @@ class SettingsDialog(QDialog):
         self.settings.require_adapter = self.require_check.isChecked()
         self.settings.retry_on_error = self.retry_check.isChecked()
         self.settings.shutdown_when_done = self.shutdown_check.isChecked()
+        self.settings.theme = str(self.theme.currentData() or "aurora")
         self.settings.save()
         # Only check the adapter here; the window switches the binding itself,
         # and it pauses the running jobs first so none of them dials out again

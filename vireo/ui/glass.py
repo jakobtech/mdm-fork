@@ -11,38 +11,38 @@ from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QRadialGradient
 from PyQt6.QtWidgets import QFrame, QStyle, QStyledItemDelegate
 
+from .theme import AURORA, Theme
+
 
 class Backdrop(QFrame):
     """The wallpaper behind the glass: deep gradient plus soft colour blooms."""
 
-    # (x, y, radius, r, g, b, alpha) – relative to the widget size.
-    BLOOMS = (
-        (0.12, -0.08, 0.95, 58, 124, 255, 108),
-        (0.94, 0.18, 0.80, 132, 84, 255, 96),
-        (0.04, 0.96, 0.72, 32, 192, 214, 64),
-        (0.66, 0.86, 0.55, 255, 92, 160, 34),
-    )
-
-    def __init__(self, parent=None):
+    def __init__(self, theme: Theme = AURORA, parent=None):
         super().__init__(parent)
+        self._theme = theme
         self.setObjectName("backdrop")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+
+    def set_theme(self, theme: Theme) -> None:
+        self._theme = theme
+        self.update()
 
     def paintEvent(self, _event) -> None:
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             rect = QRectF(self.rect())
 
+            top, middle, bottom = self._theme.backdrop
             base = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            base.setColorAt(0.0, QColor(17, 26, 46))
-            base.setColorAt(0.45, QColor(11, 17, 30))
-            base.setColorAt(1.0, QColor(7, 9, 16))
+            base.setColorAt(0.0, QColor(*top))
+            base.setColorAt(0.45, QColor(*middle))
+            base.setColorAt(1.0, QColor(*bottom))
             painter.fillRect(rect, base)
 
             width, height = max(1.0, rect.width()), max(1.0, rect.height())
             reach = max(width, height)
-            for x, y, radius, red, green, blue, alpha in self.BLOOMS:
+            for x, y, radius, red, green, blue, alpha in self._theme.blooms:
                 gradient = QRadialGradient(
                     QPointF(width * x, height * y), reach * radius)
                 gradient.setColorAt(0.0, QColor(red, green, blue, alpha))
@@ -72,6 +72,10 @@ class StatusPillDelegate(QStyledItemDelegate):
 
     RADIUS = 9.0
 
+    def __init__(self, selection: str, parent=None):
+        super().__init__(parent)
+        self._selection = QColor(selection)
+
     def paint(self, painter, option, index) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -79,7 +83,7 @@ class StatusPillDelegate(QStyledItemDelegate):
         cell = QRectF(option.rect)
         if option.state & QStyle.StateFlag.State_Selected:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(96, 140, 255, 56))
+            painter.setBrush(self._selection)
             painter.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 8, 8)
         elif option.state & QStyle.StateFlag.State_MouseOver:
             painter.setPen(Qt.PenStyle.NoPen)

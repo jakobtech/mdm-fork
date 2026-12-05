@@ -7,10 +7,10 @@ import os
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QLabel,
-    QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
-    QPushButton, QSplitter, QToolButton, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout, QHeaderView,
+    QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+    QProgressBar, QPushButton, QSplitter, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, integrity, network, power
@@ -19,7 +19,9 @@ from ..engine import DownloadManager, Job
 from ..store import load_queue, save_queue
 from .add_dialog import AddLinksDialog
 from .glass import Backdrop, GlassCard, StatusPillDelegate
+from .logo import BrandMark, app_icon
 from .settings_dialog import SettingsDialog
+from .theme import stylesheet, theme_for
 
 STATUS_LABELS = {
     "queued": "Queued",
@@ -30,17 +32,6 @@ STATUS_LABELS = {
     "done": "Done",
     "error": "Error",
     "skipped": "Skipped",
-}
-
-STATUS_COLORS = {
-    "queued": "#93a0b8",
-    "retrying": "#ffb454",
-    "resolving": "#ffb454",
-    "downloading": "#7aa2ff",
-    "paused": "#ffb454",
-    "done": "#46dda0",
-    "error": "#ff7b8f",
-    "skipped": "#93a0b8",
 }
 
 FILTERS = [
@@ -68,6 +59,7 @@ class MainWindow(QMainWindow):
     def __init__(self, settings):
         super().__init__()
         self.settings = settings
+        self.theme = theme_for(settings.theme)
         self.engine = DownloadManager(settings, self)
         self._items: dict[str, QTreeWidgetItem] = {}
         self._groups: dict[str, QTreeWidgetItem] = {}
@@ -79,6 +71,7 @@ class MainWindow(QMainWindow):
         self._shutdown_pending = False
 
         self.setWindowTitle(f"{APP_NAME} – Batch downloader")
+        self.setWindowIcon(app_icon(self.theme))
         self.resize(1200, 760)
         self.setMinimumSize(1000, 560)
 
@@ -98,13 +91,13 @@ class MainWindow(QMainWindow):
 
     # -- Layout -------------------------------------------------------------
     def _build_ui(self) -> None:
-        backdrop = Backdrop()
-        root = QVBoxLayout(backdrop)
+        self.backdrop = Backdrop(self.theme)
+        root = QVBoxLayout(self.backdrop)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._build_header())
         root.addWidget(self._build_body(), 1)
-        self.setCentralWidget(backdrop)
+        self.setCentralWidget(self.backdrop)
 
         self.speed_label = QLabel("0 B/s")
         self.speed_label.setMinimumWidth(110)
@@ -135,11 +128,8 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(14, 10, 14, 10)
         row.setSpacing(12)
 
-        mark = QLabel("V")
-        mark.setObjectName("brand")
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mark.setFixedSize(36, 36)
-        row.addWidget(mark)
+        self.brand = BrandMark(self.theme, 36)
+        row.addWidget(self.brand)
 
         titles = QVBoxLayout()
         titles.setSpacing(0)
@@ -271,11 +261,11 @@ class MainWindow(QMainWindow):
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tree.setItemDelegateForColumn(5, StatusPillDelegate(self.tree))
+        self.tree.setItemDelegateForColumn(5, StatusPillDelegate(self._selection_tint(), self.tree))
 
         header_view = self.tree.header()
         header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for index, width in ((1, 72), (2, 70), (3, 144), (4, 82), (5, 138), (6, 92)):
+        for index, width in ((1, 72), (2, 70), (3, 144), (4, 82), (5, 156), (6, 92)):
             header_view.setSectionResizeMode(index, QHeaderView.ResizeMode.Fixed)
             self.tree.setColumnWidth(index, width)
         content_layout.addWidget(self.tree, 1)
@@ -383,7 +373,8 @@ class MainWindow(QMainWindow):
             bar.setFormat(f"{job.progress:.0f} %")
         item.setText(4, f"{human_size(job.speed)}/s" if job.speed > 1024 else "–")
         item.setText(5, STATUS_LABELS.get(job.status, job.status))
-        item.setForeground(5, QColor(STATUS_COLORS.get(job.status, "#9aa1ad")))
+        item.setForeground(
+            5, QColor(self.theme.status.get(job.status, self.theme.tokens["muted"])))
         item.setToolTip(5, job.detail or job.error or "")
         item.setText(6, job.host)
 
@@ -425,8 +416,7 @@ class MainWindow(QMainWindow):
         item.setText(6, self._group_hosts(jobs))
         item.setToolTip(0, jobs[0].folder)
 
-    @staticmethod
-    def _group_summary(jobs: list[Job]) -> tuple[str, str]:
+    def _group_summary(self, jobs: list[Job]) -> tuple[str, str]:
         groups = (
             ("active", ("downloading", "resolving")),
             ("retrying", ("retrying",)),
@@ -443,15 +433,15 @@ class MainWindow(QMainWindow):
             if count:
                 labels.append(f"{count} {label}")
         if counts["active"]:
-            color = STATUS_COLORS["downloading"]
+            color = self.theme.status["downloading"]
         elif counts["failed"]:
-            color = STATUS_COLORS["error"]
+            color = self.theme.status["error"]
         elif counts["done"] == len(jobs):
-            color = STATUS_COLORS["done"]
+            color = self.theme.status["done"]
         elif counts["retrying"]:
-            color = STATUS_COLORS["retrying"]
+            color = self.theme.status["retrying"]
         else:
-            color = "#93a0b8"
+            color = self.theme.tokens["muted"]
         return " · ".join(labels[:2]) or "–", color
 
     @staticmethod
@@ -662,10 +652,33 @@ class MainWindow(QMainWindow):
         os.makedirs(folder, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
+    def _selection_tint(self) -> QColor:
+        """Row highlight behind the status pill, in the theme's accent colour."""
+        tint = QColor(self.theme.tokens["chunk_from"])
+        tint.setAlpha(56)
+        return tint
+
+    def _apply_theme(self) -> None:
+        """Switch window, backdrop, logo, pills and status colours over."""
+        self.theme = theme_for(self.settings.theme)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(stylesheet(self.theme))
+        self.backdrop.set_theme(self.theme)
+        self.brand.set_theme(self.theme)
+        self.setWindowIcon(app_icon(self.theme))
+        self.tree.setItemDelegateForColumn(
+            5, StatusPillDelegate(self._selection_tint(), self.tree))
+        self._rebuild_table()
+        self._refresh_adapter()
+
     def _settings(self) -> None:
         previous = (self.settings.adapter or "").strip()
+        theme_before = self.settings.theme
         SettingsDialog(self.settings, self).exec()
         adapter = (self.settings.adapter or "").strip()
+        if (self.settings.theme or "") != (theme_before or ""):
+            self._apply_theme()
         # Pause first, bind second: between the two no job may dial out again.
         self._pause_for_binding(previous, adapter)
         self._fill_adapter_combo()
@@ -736,19 +749,19 @@ class MainWindow(QMainWindow):
         if not adapter:
             if self.settings.require_adapter:
                 self.adapter_label.setText("Adapter: none – downloads blocked")
-                self.adapter_label.setStyleSheet("color: #ff7b8f;")
+                self.adapter_label.setStyleSheet(f"color: {self.theme.status['error']};")
             else:
                 self.adapter_label.setText("Adapter: default route")
-                self.adapter_label.setStyleSheet("color: #93a0b8;")
+                self.adapter_label.setStyleSheet(f"color: {self.theme.tokens['muted']};")
             return
         try:
             address = network.resolve(adapter)
         except network.AdapterError:
             self.adapter_label.setText(f"Adapter: {adapter} – unavailable")
-            self.adapter_label.setStyleSheet("color: #ff7b8f;")
+            self.adapter_label.setStyleSheet(f"color: {self.theme.status['error']};")
             return
         self.adapter_label.setText(f"Adapter: {adapter} · {address}")
-        self.adapter_label.setStyleSheet("color: #46dda0;")
+        self.adapter_label.setStyleSheet(f"color: {self.theme.status['done']};")
 
     def _context_menu(self, position) -> None:
         ids = self._selected_ids()

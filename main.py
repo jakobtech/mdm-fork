@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication
 from vireo import APP_NAME, VERSION
 from vireo.store import Settings
 from vireo.ui.mainwindow import MainWindow
-from vireo.ui.theme import STYLESHEET
+from vireo.ui.theme import stylesheet, theme_for
 
 
 def _report_startup_error(error: BaseException) -> None:
@@ -46,10 +46,11 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setApplicationVersion(VERSION)
-    app.setStyleSheet(STYLESHEET)
+    settings = Settings.load()
+    app.setStyleSheet(stylesheet(theme_for(settings.theme)))
 
     try:
-        window = MainWindow(Settings.load())
+        window = MainWindow(settings)
     except Exception as error:  # noqa: BLE001 - make EXE startup errors visible
         _report_startup_error(error)
         return 1

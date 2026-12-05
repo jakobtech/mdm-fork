@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <img src="docs/logo.png" alt="Vireo logo" width="72"><br>
   <b>Paste a pile of links, get one tidy folder.</b><br>
   Vireo downloads a whole batch at once and sorts it into a subfolder it creates from the file names.<br>
   Links behind a Cloudflare challenge are cleared in a real Chrome, and everything can be pinned<br>
@@ -19,7 +20,7 @@
 
 ## Features
 
-- **Glass interface** – translucent panels float over a soft gradient: the same acrylic look on Windows, macOS and Linux, drawn entirely by the app.
+- **Two glass themes** – *Aurora* keeps the blue and violet acrylic look, *Mono* strips the app down to black and white; the logo, status pills and progress bars follow the choice. Both are drawn entirely by the app, so Windows, macOS and Linux look the same.
 - **One link or a hundred** – paste a single link or a whole list, one per line; the folder name is derived from the file names.
 - **Captcha solved for you** – Turnstile is cleared in a hidden Chrome; the window only shows up if a click is needed.
 - **Segmented and fast** – up to 16 connections per file, several downloads in parallel.
@@ -39,10 +40,16 @@
   <sub><b>Main window</b> – one row per game, its parts opened up underneath, each with progress, speed, status and host. The adapter sits in the header; <b>Retry failed</b> sits above the list.</sub>
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-main-mono.png" alt="Main window in the black and white theme" width="880">
+  <br>
+  <sub><b>Mono theme</b> – the same glass panels, stripped down to black and white. Picked under Settings → Theme.</sub>
+</p>
+
 | Add links | Settings |
 |:--:|:--:|
 | <img src="docs/screenshot-add.png" alt="Add links dialog" width="420"> | <img src="docs/screenshot-settings.png" alt="Settings dialog" width="330"> |
-| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Connections, captcha timeout, retry on error, shut down when done, the adapter and the adapter lock.</sub> |
+| <sub>One link or a whole list – the subfolder is created automatically.</sub> | <sub>Theme, connections, captcha timeout, retry on error, shut down when done, the adapter and the adapter lock.</sub> |
 
 ## Adapter lock
 

@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 
 from .. import batch, integrity
 from .glass import Backdrop, GlassCard
+from .theme import theme_for
 
 
 class AddLinksDialog(QDialog):
@@ -23,7 +24,7 @@ class AddLinksDialog(QDialog):
         self.setWindowTitle("Add links")
         self.setMinimumWidth(780)
 
-        backdrop = Backdrop(self)
+        backdrop = Backdrop(theme_for(settings.theme), self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(backdrop)

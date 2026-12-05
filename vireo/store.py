@@ -39,6 +39,7 @@ class Settings:
     require_adapter: bool = True
     retry_on_error: bool = False
     shutdown_when_done: bool = False
+    theme: str = "aurora"
 
     @classmethod
     def load(cls) -> "Settings":

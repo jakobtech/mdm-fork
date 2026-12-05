@@ -10,12 +10,12 @@
       <stop offset="1" stop-color="#2f6fed" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3d7bf5"/>
-      <stop offset="1" stop-color="#2456c9"/>
+      <stop offset="0" stop-color="#4d7dff"/>
+      <stop offset="1" stop-color="#9a6bff"/>
     </linearGradient>
     <linearGradient id="bar1" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#3d7bf5"/>
-      <stop offset="1" stop-color="#2f6fed"/>
+      <stop offset="0" stop-color="#4d7dff"/>
+      <stop offset="1" stop-color="#9a6bff"/>
     </linearGradient>
   </defs>
 
@@ -24,10 +24,9 @@
   <rect x="0.5" y="0.5" width="1279" height="339" fill="none" stroke="#2a2d35"/>
 
   <g>
-    <rect x="88" y="70" width="64" height="64" rx="17" fill="url(#mark)"/>
-    <path d="M120 86v22m0 0l-9-9m9 9l9-9" fill="none" stroke="#ffffff" stroke-width="5"
-          stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M104 114h32" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+    <rect x="88" y="70" width="64" height="64" rx="19" fill="url(#mark)"/>
+    <path d="M120 115 C 112 108 106 96 103 87 C 111 90 117 103 120 115 Z" fill="#ffffff"/>
+    <path d="M120 115 C 128 108 134 96 137 87 C 129 90 123 103 120 115 Z" fill="#ffffff"/>
   </g>
 
   <text x="176" y="112" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif"
@@ -77,7 +76,7 @@
     <rect x="844" y="156" width="256" height="8" rx="4" fill="#242832"/>
     <rect x="844" y="156" width="108" height="8" rx="4" fill="url(#bar1)"/>
     <rect x="844" y="198" width="256" height="8" rx="4" fill="#242832"/>
-    <rect x="844" y="198" width="256" height="8" rx="4" fill="#2f6fed"/>
+    <rect x="844" y="198" width="256" height="8" rx="4" fill="url(#bar1)"/>
     <rect x="844" y="240" width="256" height="8" rx="4" fill="#242832"/>
     <rect x="844" y="240" width="34" height="8" rx="4" fill="url(#bar1)"/>
   </g>
